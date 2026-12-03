@@ -8,6 +8,16 @@
 	const f = $derived(data.filter);
 </script>
 
+{#if data.uncategorized.count}
+	<a
+		href="/transactions?uncategorized=1"
+		class="mb-4 block rounded-card bg-warning-tint px-4 py-3 text-sm font-semibold text-warning-ink hover:opacity-90"
+	>
+		{data.uncategorized.count}
+		{data.uncategorized.count === 1 ? 'transaction needs' : 'transactions need'} a category →
+	</a>
+{/if}
+
 <div class="mb-4 flex items-center justify-between">
 	<h1 class="display">Transactions</h1>
 	<button class="btn" onclick={() => (adding = !adding)} disabled={!data.accountOptions.length}>

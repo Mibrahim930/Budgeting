@@ -1,7 +1,7 @@
 import { isMonth } from '$lib/month';
 import { getDb } from '$lib/server/db/client';
 import { loadFormOptions, requireUserId, transactionActions } from '$lib/server/page-helpers';
-import { listTransactions } from '$lib/server/repo/transactions';
+import { listTransactions, uncategorizedSummary } from '$lib/server/repo/transactions';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = ({ locals, url }) => {
@@ -17,6 +17,7 @@ export const load: PageServerLoad = ({ locals, url }) => {
 	return {
 		filter,
 		transactions: listTransactions(getDb(), userId, filter),
+		uncategorized: uncategorizedSummary(getDb(), userId),
 		...loadFormOptions(userId)
 	};
 };

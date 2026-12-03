@@ -3,22 +3,19 @@
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { centsToInput, formatMoney } from '$lib/money';
 	import { dateParts } from '$lib/month';
-	import { dayLabel, monthName } from '$lib/planner/describe';
+	import { dayLabelFor, monthName } from '$lib/planner/describe';
 	import type { LineDetail, PaycheckDetail } from '$lib/server/repo/paychecks';
 	import Money from './Money.svelte';
-	import Ring from './Ring.svelte';
-	import StatusPill from './StatusPill.svelte';
 
+	// The items of a saved plan and their checkboxes. The paycheck sheet (PlanSheet) above it shows
+	// the amount, what is left and the bills due.
 	let {
 		paycheck,
-		today,
-		home = false
+		today
 	}: {
 		paycheck: PaycheckDetail;
 		/** YYYY-MM-DD, sent with each tick (transfers are dated the day they're ticked). */
 		today: string;
-		/** On the home page: show an "Open plan" link to the full page. */
-		home?: boolean;
 	} = $props();
 
 	const left = $derived(paycheck.totals.left);
@@ -74,82 +71,10 @@
 	const chipClass =
 		'mt-1.5 inline-flex flex-wrap items-center gap-x-1 rounded-control bg-tonal px-2 py-1 text-[11px] font-semibold text-accent';
 	const linkClass = 'shrink-0 font-extrabold underline hover:text-accent-strong';
-
-	/** Ticked-off items, counting "Paycheck received" as one of them. */
-	const done = $derived(paycheck.totals.doneCount + (paycheck.incomeConfirmed ? 1 : 0));
-	const total = $derived(paycheck.lines.length + 1);
-	const tickedOff = $derived(
-		paycheck.lines.reduce((s, l) => s + (l.status === 'done' ? l.amountMinor : 0), 0) +
-			(paycheck.incomeConfirmed ? paycheck.amountMinor : 0)
-	);
-	/** Shown in full in the ring; the size steps down so long amounts still fit inside it. */
-	const leftText = $derived(formatMoney(left));
-	const statClass = $derived(left < 0 ? 'text-danger' : left > 0 ? 'text-warning' : 'text-good');
 </script>
 
 <section class="card-raised" aria-labelledby="plan-heading-{uid}">
-	<div class="flex flex-wrap items-start justify-between gap-2">
-		<div class="min-w-0">
-			<p class="eyebrow">
-				{dayLabel(paycheck.date)} · {paycheck.nextDate
-					? `next payday ${dayLabel(paycheck.nextDate)}`
-					: `covers bills until ${dayLabel(paycheck.windowEnd)}`}{paycheck.note
-					? ` · ${paycheck.note}`
-					: ''}
-			</p>
-			<h2 id="plan-heading-{uid}" class="mt-0.5 text-sm font-extrabold">
-				Paycheck · {dayLabel(paycheck.date)} · <Money cents={paycheck.amountMinor} />
-			</h2>
-		</div>
-		<div class="flex shrink-0 items-center gap-1.5">
-			<StatusPill status={paycheck.status} />
-			<span class="pill border border-hairline bg-surface text-ink">{done} of {total} done</span>
-		</div>
-	</div>
-
-	<div class="mt-4 flex items-center gap-4 sm:gap-6">
-		<Ring
-			value={total ? (done / total) * 100 : 0}
-			size={120}
-			stroke={4.5}
-			label="Share of the paycheck ticked off"
-		>
-			<span
-				class="block px-1 font-extrabold tabular-nums {leftText.length <= 7
-					? 'text-[15px]'
-					: leftText.length <= 9
-						? 'text-[13px]'
-						: 'text-[11px]'}"
-				data-testid="left-to-allocate">{leftText}</span
-			>
-			<span class="mt-1 block text-[10px] text-muted">left to allocate</span>
-		</Ring>
-		<div class="min-w-0 flex-1 text-[13px]">
-			<dl class="space-y-1.5">
-				<div class="flex justify-between gap-2">
-					<dt class="text-muted">Pay</dt>
-					<dd class="font-bold"><Money cents={paycheck.amountMinor} /></dd>
-				</div>
-				<div class="flex justify-between gap-2">
-					<dt class="text-muted">Allocated</dt>
-					<dd class="font-bold"><Money cents={paycheck.totals.allocated} /></dd>
-				</div>
-				<div class="flex justify-between gap-2">
-					<dt class="text-muted">Ticked off</dt>
-					<dd class="font-bold"><Money cents={tickedOff} /></dd>
-				</div>
-			</dl>
-			{#if left < 0}
-				<p class="mt-2 text-xs font-bold {statClass}" role="status">
-					Over-allocated by {formatMoney(-left)}
-				</p>
-			{:else if left > 0}
-				<p class="mt-2 text-xs font-bold {statClass}">{formatMoney(left)} still to allocate</p>
-			{:else}
-				<p class="mt-2 text-xs font-bold {statClass}">Every dollar has a job</p>
-			{/if}
-		</div>
-	</div>
+	<h2 id="plan-heading-{uid}" class="text-sm font-extrabold">Your plan</h2>
 
 	<ul class="mt-4 space-y-2" aria-label="Plan checklist">
 		<li class="row">
@@ -174,7 +99,7 @@
 				<div>
 					<span class="block text-sm font-bold">Paycheck received</span>
 					<span class="block text-[11px] text-muted">
-						into {paycheck.accountName} · {dayLabel(paycheck.date)}
+						into {paycheck.accountName} · {dayLabelFor(paycheck.date, today)}
 					</span>
 				</div>
 				{#if !paycheck.incomeConfirmed && paycheck.matches.income}
@@ -300,7 +225,7 @@
 		{/each}
 	</ul>
 
-	{#if left !== 0 || home}
+	{#if left !== 0}
 		<div class="mt-4 flex flex-wrap items-center justify-between gap-2">
 			{#if left > 0}
 				<form method="POST" action="?/allocateLeftover" use:enhance={keep}>
@@ -311,9 +236,6 @@
 				<p class="text-sm font-medium text-danger">
 					This plan spends more than the paycheck. Lower a line or remove one.
 				</p>
-			{/if}
-			{#if home}
-				<a class="link ml-auto text-sm" href="/paychecks/{paycheck.id}">Open plan →</a>
 			{/if}
 		</div>
 	{/if}

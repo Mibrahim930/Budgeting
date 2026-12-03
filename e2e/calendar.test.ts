@@ -10,7 +10,8 @@ test('a charge added on the calendar lands in the open plan', async ({ page }) =
 	await page.getByLabel('Password').fill(friend.password);
 	await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 	await expect(page).toHaveURL(/\/$/);
-	const planHref = await page.getByRole('link', { name: /Open plan/ }).getAttribute('href');
+	await expect(page.getByTestId('plan')).not.toHaveAttribute('data-paycheck-id', '');
+	const planHref = `/paychecks/${await page.getByTestId('plan').getAttribute('data-paycheck-id')}`;
 	expect(planHref).toMatch(/^\/paychecks\/[^/]+$/);
 
 	await page.getByRole('link', { name: 'Calendar', exact: true }).first().click();

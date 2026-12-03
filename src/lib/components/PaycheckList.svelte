@@ -8,15 +8,10 @@
 	let { paychecks, currentId = null }: { paychecks: PaycheckSummary[]; currentId?: string | null } =
 		$props();
 
-	const uid = $props.id();
 	const year = (d: string) => d.slice(0, 4);
 </script>
 
-<section class="card" aria-labelledby="paychecks-{uid}">
-	<div class="mb-2 flex items-baseline justify-between gap-2">
-		<h2 id="paychecks-{uid}" class="text-sm font-extrabold">All paychecks</h2>
-		<a class="btn-secondary btn-sm" href="/paychecks/new">New paycheck</a>
-	</div>
+<section class="card">
 	<ul class="divide-y divide-hairline text-sm" aria-label="All paychecks">
 		{#each paychecks as p (p.id)}
 			<li>
@@ -31,11 +26,11 @@
 							<span
 								class="block text-[11px] font-semibold {p.leftMinor < 0
 									? 'text-danger'
-									: 'text-warning'}"
+									: 'text-muted'}"
 							>
 								{p.leftMinor < 0
 									? `Over by ${formatMoney(-p.leftMinor)}`
-									: `${formatMoney(p.leftMinor)} left to allocate`}
+									: `${formatMoney(p.leftMinor)} left to spend`}
 							</span>
 						{/if}
 					</span>

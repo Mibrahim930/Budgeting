@@ -21,7 +21,7 @@ const billRow = (page: Page, name: string) =>
 // Part 1 (M4): bills
 test('bills are added, listed with their next due date, and edited', async ({ page }) => {
 	await signIn(page);
-	await page.getByRole('link', { name: 'Bills' }).click();
+	await page.getByRole('link', { name: 'Bills', exact: true }).click();
 	await expect(page).toHaveURL(/\/bills$/);
 	await expect(page.getByRole('heading', { name: 'Bills' })).toBeVisible();
 	await expect(page.getByText('suggested automatically')).toBeVisible();
@@ -104,25 +104,22 @@ async function expectBalances(page: Page, balances: Record<string, string>) {
 test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	await signIn(page);
 
+	// The old "New paycheck" link lands on the preview of that payday; nothing is saved yet.
 	await page.goto('/paychecks/new?date=2030-01-03&next=2030-01-17');
-	await expect(page.getByLabel('Pay date')).toHaveValue('2030-01-03');
-	await expect(page.getByLabel('Next payday')).toHaveValue('2030-01-17');
-	await expect(page.getByLabel('Paid into').locator('option:checked')).toHaveText('Main checking');
-	await page.getByLabel('Amount', { exact: true }).fill('2000');
-	await expect(page.getByRole('checkbox', { name: /Netflix/ })).toBeChecked();
-	await expect(page.getByRole('checkbox', { name: /Rent/ })).toHaveCount(0);
-	await page.getByRole('button', { name: 'Create plan' }).click();
+	await expect(page).toHaveURL(/\/\?plan=2030-01-03&next=2030-01-17$/);
+	await page.getByLabel('Paycheck amount').fill('2000');
+	const due = page.getByRole('list', { name: 'Bills due' }).getByRole('listitem');
+	await expect(due.filter({ hasText: 'Netflix' })).toContainText('$15.49');
+	await expect(due.filter({ hasText: 'Rent' })).toHaveCount(0);
+	await expect(left(page)).toHaveText('$1,984.51');
+	await page.getByRole('button', { name: 'Plan this paycheck' }).click();
 
-	await expect(page).toHaveURL(/\/paychecks\/(?!new\b)[^/?]+$/);
-	paycheckId = new URL(page.url()).pathname.split('/').pop()!;
+	await expect(page).toHaveURL(/\/$/);
+	await expect(page.getByTestId('plan')).not.toHaveAttribute('data-paycheck-id', '');
+	paycheckId = (await page.getByTestId('plan').getAttribute('data-paycheck-id'))!;
 	await expect(left(page)).toHaveText('$1,984.51');
 	await expect(page.getByText('due Jan 9 · Subscriptions')).toBeVisible();
-	await expect(
-		page
-			.getByRole('list', { name: 'Upcoming bills' })
-			.getByRole('listitem')
-			.filter({ hasText: 'Netflix' })
-	).toContainText('In plan ✓');
+	await expect(due.filter({ hasText: 'Netflix' })).toContainText('In this plan');
 
 	// Savings: added at $90, then corrected to $100 in the checklist.
 	await picker(page).getByRole('button', { name: 'Savings', exact: true }).click();
@@ -144,7 +141,6 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 
 	await page.getByRole('button', { name: 'Use $1,734.51 as spending money' }).click();
 	await expect(left(page)).toHaveText('$0.00');
-	await expect(page.getByText('Every dollar has a job')).toBeVisible();
 	await expect(page.getByText('Spending money until next payday: $1,734.51')).toBeVisible();
 
 	await expect(projectedAfter(page, 'Emergency')).toHaveText('$350.00');
@@ -156,7 +152,8 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	await expect(
 		page.getByRole('checkbox', { name: 'Paycheck received', exact: true })
 	).toBeChecked();
-	await expect(page.getByRole('button', { name: 'Delete plan' })).toBeDisabled();
+	await page.getByText('Edit dates or note').click();
+	await expect(page.getByRole('button', { name: 'Delete this plan' })).toBeDisabled();
 	await expectBalances(page, { 'Main checking': '$3,000.00' });
 
 	await page.goto(`/paychecks/${paycheckId}`);
@@ -187,13 +184,11 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	await page.goto('/');
 	const home = page.getByTestId('home');
 	await expect(home.getByTestId('left-to-allocate')).toHaveText('$0.00');
+	await expect(home.getByTestId('plan')).toHaveAttribute('data-paycheck-id', paycheckId);
+	await page.goto('/paychecks');
 	await expect(
-		home.getByRole('list', { name: 'All paychecks' }).getByRole('listitem').first()
+		page.getByRole('list', { name: 'All paychecks' }).getByRole('listitem').first()
 	).toContainText('Partly confirmed');
-	await expect(home.getByRole('link', { name: /Open plan/ })).toHaveAttribute(
-		'href',
-		`/paychecks/${paycheckId}`
-	);
 });
 
 // Part 3 (M6): another user sees none of this
@@ -243,7 +238,7 @@ test("the admin cannot see the friend's bills or plans, and sets up a pay schedu
 	await page.goto('/');
 	await expect(page.getByTestId('home')).toBeVisible();
 	await expect(page.getByText('Set up your pay schedule')).toHaveCount(0);
-	await expect(page.getByText('No paycheck planned yet')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Plan this paycheck' })).toBeVisible();
 });
 
 // Part 4 (M7): a bank-imported payment is linked to the plan instead of entered twice

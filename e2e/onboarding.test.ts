@@ -32,28 +32,20 @@ test('a new user is onboarded and lands on the home page', async ({ page }) => {
 	await expect(page).toHaveURL(/\/$/);
 	const home = page.getByTestId('home');
 	await expect(home).toBeVisible();
-	await expect(home.getByText('No paycheck planned yet')).toBeVisible();
-	await expect(home.getByRole('link', { name: 'New paycheck' })).toHaveAttribute(
-		'href',
-		'/paychecks/new'
-	);
+	await expect(home.getByRole('button', { name: 'Plan this paycheck' })).toBeVisible();
 	// The pay schedule exists, so no set-up card.
 	await expect(home.getByText('Set up your pay schedule')).toHaveCount(0);
-
-	const snapshot = page.getByTestId('accounts-snapshot');
-	await expect(snapshot.getByRole('listitem').filter({ hasText: 'Main checking' })).toContainText(
-		'$1,000.00'
-	);
-	await expect(snapshot.getByRole('listitem').filter({ hasText: 'Emergency' })).toContainText(
-		'$250.00'
-	);
-	await expect(snapshot.getByRole('listitem').filter({ hasText: 'Visa' })).toContainText(
-		'-$300.00'
-	);
-	await expect(page.getByRole('link', { name: 'Paychecks' })).toHaveAttribute(
+	await expect(page.getByRole('link', { name: 'Paychecks', exact: true })).toHaveAttribute(
 		'aria-current',
 		'page'
 	);
+
+	// Balances are no longer on home; they are on the accounts page.
+	await page.goto('/accounts');
+	const account = (name: string) => page.getByRole('listitem').filter({ hasText: name });
+	await expect(account('Main checking')).toContainText('$1,000.00');
+	await expect(account('Emergency')).toContainText('$250.00');
+	await expect(account('Visa')).toContainText('-$300.00');
 });
 
 test('the wizard is shown only once', async ({ page }) => {

@@ -199,7 +199,7 @@
 							<span class="block font-extrabold">Expected payday</span>
 							<span class="block text-[11px] text-muted">No plan yet</span>
 						</span>
-						<a href="/paychecks/new?date={data.day}" class="link text-sm">Plan it</a>
+						<a href="/?plan={data.day}" class="link text-sm">Plan it</a>
 					</li>
 				{/if}
 				{#each selectedCharges as c (c.billId)}
