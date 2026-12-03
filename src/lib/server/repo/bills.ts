@@ -7,6 +7,7 @@ import {
 	BILL_FREQUENCIES,
 	category,
 	finAccount,
+	paycheck,
 	paycheckLine,
 	recurringBill,
 	type BillFrequency
@@ -14,6 +15,7 @@ import {
 import { newId } from '../id';
 import { getAccount } from './accounts';
 import { syncBillIntoPlans, type AddedBillLine } from './bill-sync';
+import { windowEnd } from './paychecks';
 import { assertCategory, ValidationError } from './transactions';
 
 export type BillRow = typeof recurringBill.$inferSelect;
@@ -102,6 +104,11 @@ export function getBill(db: Db, userId: string, id: string): BillRow | undefined
 		.get();
 }
 
+/** `today` is the day plans' windows are judged against (see `syncBillIntoPlans`). */
+interface SyncOptions {
+	today?: string;
+}
+
 /**
  * Create a bill and add its due dates to every open plan whose window contains them.
  * Returns the bill id and the lines that were added.
@@ -109,7 +116,8 @@ export function getBill(db: Db, userId: string, id: string): BillRow | undefined
 export function createBillAndPlan(
 	db: Db,
 	userId: string,
-	input: BillInput
+	input: BillInput,
+	{ today: asOf = today() }: SyncOptions = {}
 ): { id: string; added: AddedBillLine[] } {
 	const values = billValues(db, userId, input);
 	const id = newId();
@@ -118,7 +126,7 @@ export function createBillAndPlan(
 		t.insert(recurringBill)
 			.values({ id, userId, ...values })
 			.run();
-		return { id, added: syncBillIntoPlans(t, userId, id) };
+		return { id, added: syncBillIntoPlans(t, userId, id, { today: asOf }).added };
 	});
 }
 
@@ -128,24 +136,39 @@ export function createBill(db: Db, userId: string, input: BillInput): string {
 }
 
 /**
- * Edit a bill. Its planned lines follow the change (moved, refreshed or added to open plans);
- * ticked lines keep their snapshot.
+ * Edit a bill. Its planned lines in plans that haven't ended follow the change (moved, refreshed
+ * or added to open plans); a name or amount typed into a plan is kept, and ticked lines and past
+ * plans keep their snapshot. Returns the ids of the plans that changed.
  */
-export function updateBill(db: Db, userId: string, id: string, input: BillInput) {
-	if (!getBill(db, userId, id)) throw new ValidationError('Bill not found');
+export function updateBill(
+	db: Db,
+	userId: string,
+	id: string,
+	input: BillInput,
+	{ today: asOf = today() }: SyncOptions = {}
+): { touched: string[] } {
+	const old = getBill(db, userId, id);
+	if (!old) throw new ValidationError('Bill not found');
 	const values = billValues(db, userId, input);
-	db.transaction((tx) => {
+	return db.transaction((tx) => {
 		const t = tx as unknown as Db;
 		t.update(recurringBill)
 			.set(values)
 			.where(and(eq(recurringBill.id, id), eq(recurringBill.userId, userId)))
 			.run();
-		syncBillIntoPlans(t, userId, id);
+		const previous = { name: old.name, amountMinor: old.amountMinor };
+		return { touched: syncBillIntoPlans(t, userId, id, { previous, today: asOf }).touched };
 	});
 }
 
 /** Stop a bill: `endedAt` is its last due date (inclusive). Later planned lines are removed. */
-export function endBill(db: Db, userId: string, id: string, endedAt: string) {
+export function endBill(
+	db: Db,
+	userId: string,
+	id: string,
+	endedAt: string,
+	{ today: asOf = today() }: SyncOptions = {}
+) {
 	const bill = getBill(db, userId, id);
 	if (!bill) throw new ValidationError('Bill not found');
 	if (!isDate(endedAt)) throw new ValidationError('End date must be YYYY-MM-DD');
@@ -158,23 +181,42 @@ export function endBill(db: Db, userId: string, id: string, endedAt: string) {
 			.set({ endedAt })
 			.where(and(eq(recurringBill.id, id), eq(recurringBill.userId, userId)))
 			.run();
-		// Planned lines after the last due date are no longer occurrences, so they go.
-		syncBillIntoPlans(t, userId, id);
+		// Planned lines after the last due date are no longer occurrences, so they go (past plans
+		// keep theirs). Name and amount don't change, so items typed by hand stay as they are.
+		syncBillIntoPlans(t, userId, id, { previous: bill, today: asOf });
 	});
 }
 
-/** Delete a bill and its still-planned lines; done lines keep their snapshot (bill_id → null). */
-export function deleteBill(db: Db, userId: string, id: string) {
-	db.transaction((tx) => {
-		tx.delete(paycheckLine)
-			.where(
-				and(
-					eq(paycheckLine.userId, userId),
-					eq(paycheckLine.billId, id),
-					eq(paycheckLine.status, 'planned')
-				)
+/**
+ * Delete a bill and its still-planned lines in plans whose window hasn't ended. Done lines, and
+ * every line in a past plan, keep their snapshot (bill_id → null; a bill item is kind = 'bill').
+ */
+export function deleteBill(
+	db: Db,
+	userId: string,
+	id: string,
+	{ today: asOf = today() }: SyncOptions = {}
+) {
+	const doomed = db
+		.select({ id: paycheckLine.id, date: paycheck.date, nextDate: paycheck.nextDate })
+		.from(paycheckLine)
+		.innerJoin(paycheck, eq(paycheck.id, paycheckLine.paycheckId))
+		.where(
+			and(
+				eq(paycheckLine.userId, userId),
+				eq(paycheckLine.billId, id),
+				eq(paycheckLine.status, 'planned')
 			)
-			.run();
+		)
+		.all()
+		.filter((l) => windowEnd(l) > asOf)
+		.map((l) => l.id);
+	db.transaction((tx) => {
+		if (doomed.length) {
+			tx.delete(paycheckLine)
+				.where(and(eq(paycheckLine.userId, userId), inArray(paycheckLine.id, doomed)))
+				.run();
+		}
 		tx.delete(recurringBill)
 			.where(and(eq(recurringBill.id, id), eq(recurringBill.userId, userId)))
 			.run();
@@ -241,6 +283,8 @@ export interface BillOccurrence {
 	/** Set when this occurrence is already a line in one of the user's plans. */
 	plannedLineId: string | null;
 	plannedPaycheckId: string | null;
+	/** The payday of that plan. */
+	plannedPaycheckDate: string | null;
 }
 
 /** Every bill occurrence due in `[from, to)`, by due date then name, marked when already planned. */
@@ -259,10 +303,12 @@ export function billsDueBetween(
 		.select({
 			id: paycheckLine.id,
 			paycheckId: paycheckLine.paycheckId,
+			paycheckDate: paycheck.date,
 			billId: paycheckLine.billId,
 			dueDate: paycheckLine.dueDate
 		})
 		.from(paycheckLine)
+		.innerJoin(paycheck, and(eq(paycheck.id, paycheckLine.paycheckId), eq(paycheck.userId, userId)))
 		.where(
 			and(
 				eq(paycheckLine.userId, userId),
@@ -289,7 +335,8 @@ export function billsDueBetween(
 				payToAccountId: b.payToAccountId,
 				payToAccountName: b.payToAccountName,
 				plannedLineId: line?.id ?? null,
-				plannedPaycheckId: line?.paycheckId ?? null
+				plannedPaycheckId: line?.paycheckId ?? null,
+				plannedPaycheckDate: line?.paycheckDate ?? null
 			};
 		})
 		.sort((a, c) => a.dueDate.localeCompare(c.dueDate) || a.name.localeCompare(c.name));

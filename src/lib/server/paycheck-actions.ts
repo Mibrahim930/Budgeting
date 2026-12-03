@@ -1,13 +1,16 @@
 import { today } from '$lib/month';
-import type { RequestEvent } from '@sveltejs/kit';
-import { getDb } from './db/client';
+import { describeConfirm } from '$lib/planner/describe';
+import { fail, type RequestEvent } from '@sveltejs/kit';
+import { getDb, type Db } from './db/client';
 import { parseLineForm, parseLinePatch } from './forms';
 import { handleValidation, requireUserId } from './page-helpers';
+import { createAccount, listAccounts } from './repo/accounts';
 import {
 	addLine,
 	allocateLeftover,
 	confirmIncome,
 	confirmLine,
+	getPaycheckRow,
 	linkIncome,
 	linkLine,
 	removeLine,
@@ -15,6 +18,7 @@ import {
 	unconfirmLine,
 	updateLine
 } from './repo/paychecks';
+import { ValidationError } from './repo/transactions';
 
 const field = (form: FormData, k: string) => String(form.get(k) ?? '').trim();
 
@@ -28,21 +32,45 @@ const action =
 	};
 
 /**
+ * The account a "Savings" item goes to when none was chosen: the first open savings account other
+ * than the paycheck's own, else a new one called `name` (no opening balance).
+ */
+function savingsAccountFor(db: Db, userId: string, paycheckId: string, name: string): string {
+	const p = getPaycheckRow(db, userId, paycheckId);
+	if (!p) throw new ValidationError('Paycheck not found');
+	const existing = listAccounts(db, userId).find(
+		(a) => a.type === 'savings' && a.id !== p.accountId
+	);
+	return existing?.id ?? createAccount(db, userId, { name, type: 'savings' });
+}
+
+/**
  * Form actions shared by every page that shows a paycheck plan (`/` and `/paychecks/[id]`).
  * Lines are addressed by `id`, paychecks by `paycheckId`.
  */
 export const paycheckActions = {
 	confirmLine: action((userId, form) => {
-		confirmLine(getDb(), userId, field(form, 'id'), today());
-		return { confirmed: true };
+		const id = field(form, 'id');
+		const now = today();
+		const result = confirmLine(getDb(), userId, id, now);
+		return {
+			confirmed: true,
+			message: describeConfirm(result, now),
+			undo: { action: 'unconfirmLine' as const, id }
+		};
 	}),
 	unconfirmLine: action((userId, form) => {
 		unconfirmLine(getDb(), userId, field(form, 'id'));
 		return { unconfirmed: true };
 	}),
 	confirmIncome: action((userId, form) => {
-		confirmIncome(getDb(), userId, field(form, 'paycheckId'));
-		return { confirmed: true };
+		const id = field(form, 'paycheckId');
+		const result = confirmIncome(getDb(), userId, id);
+		return {
+			confirmed: true,
+			message: describeConfirm(result, today()),
+			undo: { action: 'unconfirmIncome' as const, id }
+		};
 	}),
 	unconfirmIncome: action((userId, form) => {
 		unconfirmIncome(getDb(), userId, field(form, 'paycheckId'));
@@ -63,13 +91,35 @@ export const paycheckActions = {
 		return { linked: true };
 	}),
 	addLine: action((userId, form) => {
-		addLine(getDb(), userId, field(form, 'paycheckId'), parseLineForm(form));
+		const db = getDb();
+		const paycheckId = field(form, 'paycheckId');
+		const input = parseLineForm(form);
+		if (input.kind === 'savings' && !input.toAccountId) {
+			// The "Savings" chip: use (or create) a savings account in the same transaction.
+			db.transaction((tx) => {
+				const t = tx as unknown as Db;
+				const name = field(form, 'newAccountName') || 'Savings';
+				input.toAccountId = savingsAccountFor(t, userId, paycheckId, name);
+				addLine(t, userId, paycheckId, input);
+			});
+		} else {
+			addLine(db, userId, paycheckId, input);
+		}
 		return { added: true };
 	}),
-	updateLine: action((userId, form) => {
-		updateLine(getDb(), userId, field(form, 'id'), parseLinePatch(form));
-		return { updated: true };
-	}),
+	/** A failure names the line, so the sheet can show the message under that row. */
+	updateLine: async ({ locals, request }: RequestEvent) => {
+		const userId = requireUserId(locals);
+		const form = await request.formData();
+		const id = field(form, 'id');
+		try {
+			updateLine(getDb(), userId, id, parseLinePatch(form));
+			return { updated: true };
+		} catch (e) {
+			if (e instanceof ValidationError) return fail(400, { error: e.message, lineId: id });
+			throw e;
+		}
+	},
 	removeLine: action((userId, form) => {
 		removeLine(getDb(), userId, field(form, 'id'));
 		return { removed: true };

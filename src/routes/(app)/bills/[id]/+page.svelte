@@ -8,7 +8,7 @@
 	const confirmDelete = (e: SubmitEvent) => {
 		if (
 			!confirm(
-				'Delete this bill? Its planned lines will be removed from your paychecks. Lines you already ticked are kept.'
+				'Delete this bill? It will be removed from plans you haven’t checked off. Past paychecks and items you already checked off keep it.'
 			)
 		)
 			e.preventDefault();
@@ -33,7 +33,7 @@
 {/if}
 {#if form && 'saved' in form}
 	<p class="mb-4 rounded-control bg-good-tint px-3 py-2 text-sm text-good" role="status">
-		Bill saved. Paychecks you already planned keep the old amount.
+		Bill saved. Plans you haven't checked off were updated too.
 	</p>
 {/if}
 

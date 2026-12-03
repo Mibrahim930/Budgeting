@@ -1,13 +1,20 @@
-import { addDays, isDate, today } from '$lib/month';
+import { addDays, dayDiff, isDate, today } from '$lib/month';
+import type { ConfirmResult } from '$lib/planner/describe';
 import { nextOccurrences } from '$lib/planner/occurrences';
-import { nextPayday, paydayOnOrAfter } from '$lib/planner/payday';
+import {
+	nextPayday,
+	paydayOnOrBefore,
+	paydayToPlan,
+	type PaydayOffer,
+	type PlanWindow
+} from '$lib/planner/payday';
 import { planTotals, projectBalances, type PlanTotals } from '$lib/planner/plan-math';
 import { and, asc, desc, eq, gte, inArray, lt, max, sql } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { paycheck, paycheckLine, txn, type LineKind } from '../db/schema';
 import { newId } from '../id';
 import { getAccount, listAccounts, type AccountRow } from './accounts';
-import { billsDueBetween, getBill, type BillOccurrence } from './bills';
+import { billsDueBetween, getBill, listBills, type BillOccurrence } from './bills';
 import { getCategory } from './categories';
 import { defaultIncomeCategoryId, getPaySchedule } from './pay-schedule';
 import { suggestMatches, type IncomeMatch, type LineMatch } from './plan-matching';
@@ -127,8 +134,24 @@ export function createPaycheck(
 	});
 }
 
-/** Edit a paycheck. A recorded income transaction is kept in sync. */
-export function updatePaycheck(db: Db, userId: string, id: string, patch: Partial<PaycheckInput>) {
+/** A bill item that moved in or out of a plan when its dates changed. */
+export interface MovedBill {
+	label: string;
+	dueDate: string;
+}
+
+/**
+ * Edit a paycheck. A recorded income transaction is kept in sync. When the payday or next payday
+ * changes, the plan's bills follow the new window `[date, windowEnd)`: planned (not done) bill
+ * items now outside it are removed, and bill occurrences in no plan that the new window covers and
+ * the old one did not are added. Returns what moved.
+ */
+export function updatePaycheck(
+	db: Db,
+	userId: string,
+	id: string,
+	patch: Partial<PaycheckInput>
+): { removed: MovedBill[]; added: MovedBill[] } {
 	const existing = requirePaycheck(db, userId, id);
 	const next = {
 		date: patch.date ?? existing.date,
@@ -152,7 +175,8 @@ export function updatePaycheck(db: Db, userId: string, id: string, patch: Partia
 	if (incomeChanged && income.reconciled) {
 		throw new ValidationError('This paycheck’s income is reconciled and can’t change');
 	}
-	db.transaction((tx) => {
+	const datesChanged = next.date !== existing.date || next.nextDate !== existing.nextDate;
+	return db.transaction((tx) => {
 		const t = tx as unknown as Db;
 		t.update(paycheck)
 			.set(next)
@@ -168,7 +192,38 @@ export function updatePaycheck(db: Db, userId: string, id: string, patch: Partia
 				memo: income.memo
 			});
 		}
+		if (!datesChanged) return { removed: [], added: [] };
+		return syncPlanWindow(t, userId, id, existing, next);
 	});
+}
+
+/** The bill half of `updatePaycheck`: run inside its transaction, after the dates are saved. */
+function syncPlanWindow(
+	db: Db,
+	userId: string,
+	id: string,
+	before: { date: string; nextDate: string | null },
+	after: { date: string; nextDate: string | null }
+) {
+	const oldEnd = windowEnd(before);
+	const newEnd = windowEnd(after);
+	const removed: MovedBill[] = [];
+	for (const line of listLineRows(db, userId, id)) {
+		if (line.kind !== 'bill' || line.status !== 'planned' || !line.dueDate) continue;
+		if (line.dueDate >= after.date && line.dueDate < newEnd) continue;
+		db.delete(paycheckLine)
+			.where(and(eq(paycheckLine.id, line.id), eq(paycheckLine.userId, userId)))
+			.run();
+		removed.push({ label: line.label, dueDate: line.dueDate });
+	}
+	const added: MovedBill[] = [];
+	for (const o of billsDueBetween(db, userId, after.date, newEnd)) {
+		if (o.plannedLineId) continue;
+		if (o.dueDate >= before.date && o.dueDate < oldEnd) continue;
+		addLine(db, userId, id, { kind: 'bill', billId: o.billId, dueDate: o.dueDate });
+		added.push({ label: o.name, dueDate: o.dueDate });
+	}
+	return { removed, added };
 }
 
 const hasTicks = (db: Db, userId: string, p: PaycheckRow) =>
@@ -283,6 +338,9 @@ function resolveLine(db: Db, userId: string, p: PaycheckRow, input: LineInput) {
 	const categoryName = input.categoryId ? getCategory(db, userId, input.categoryId)?.name : null;
 	const fallback = input.kind === 'spending' ? categoryName : to?.name;
 	if (!label && !fallback) throw new ValidationError('Give this line a name');
+	// An optional day the item is needed by ("by Mon, Dec 7").
+	const dueDate = input.dueDate || null;
+	if (dueDate && !isDate(dueDate)) throw new ValidationError('Pick a valid day');
 	return {
 		kind: input.kind,
 		label: label || fallback!,
@@ -291,7 +349,7 @@ function resolveLine(db: Db, userId: string, p: PaycheckRow, input: LineInput) {
 		toAccountId: to?.id ?? null,
 		categoryId: input.categoryId || null,
 		billId: null,
-		dueDate: null
+		dueDate
 	};
 }
 
@@ -347,9 +405,12 @@ export function addLine(db: Db, userId: string, paycheckId: string, input: LineI
 	return id;
 }
 
-export type LinePatch = Omit<Partial<LineInput>, 'kind' | 'billId' | 'dueDate'>;
+export type LinePatch = Omit<Partial<LineInput>, 'kind' | 'billId'>;
 
-/** Edit a planned line. Bill lines only change label and amount (the rest is the bill snapshot). */
+/**
+ * Edit a planned line. Bill lines only change label and amount (the rest, due date included, is
+ * the bill snapshot). Other lines keep any field the patch leaves out, their day included.
+ */
 export function updateLine(db: Db, userId: string, lineId: string, patch: LinePatch) {
 	const line = requireLine(db, userId, lineId);
 	if (line.status === 'done') throw new ValidationError('Untick this line before editing it');
@@ -368,7 +429,8 @@ export function updateLine(db: Db, userId: string, lineId: string, patch: LinePa
 			amountMinor: pick('amountMinor', line.amountMinor),
 			fromAccountId: pick('fromAccountId', line.fromAccountId),
 			toAccountId: pick('toAccountId', line.toAccountId),
-			categoryId: pick('categoryId', line.categoryId)
+			categoryId: pick('categoryId', line.categoryId),
+			dueDate: pick('dueDate', line.dueDate)
 		});
 	}
 	db.update(paycheckLine)
@@ -426,10 +488,24 @@ function assertNotReconciled(db: Db, userId: string, row: typeof txn.$inferSelec
 	}
 }
 
-/** Tick "Paycheck received": record the income on the deposit account. */
-export function confirmIncome(db: Db, userId: string, paycheckId: string) {
+const accountName = (db: Db, userId: string, id: string | null) =>
+	id ? (getAccount(db, userId, id)?.name ?? null) : null;
+
+/**
+ * Tick "Paycheck received": record the income on the deposit account. Returns what was recorded
+ * (`none` when it already was).
+ */
+export function confirmIncome(db: Db, userId: string, paycheckId: string): ConfirmResult {
 	const p = requirePaycheck(db, userId, paycheckId);
-	if (p.incomeTxnId) return;
+	const result: ConfirmResult = {
+		type: p.incomeTxnId ? 'none' : 'income',
+		amountMinor: p.amountMinor,
+		label: 'Paycheck received',
+		fromAccountName: null,
+		toAccountName: accountName(db, userId, p.accountId),
+		date: p.date
+	};
+	if (p.incomeTxnId) return result;
 	db.transaction((tx) => {
 		const t = tx as unknown as Db;
 		const txnId = createTransaction(t, userId, {
@@ -444,6 +520,7 @@ export function confirmIncome(db: Db, userId: string, paycheckId: string) {
 			.where(and(eq(paycheck.id, p.id), eq(paycheck.userId, userId)))
 			.run();
 	});
+	return result;
 }
 
 /**
@@ -471,9 +548,17 @@ export function unconfirmIncome(db: Db, userId: string, paycheckId: string) {
  * transfers; a bill without a pay-to account is an expense on its due date; earmarked spending
  * (no cash account) and $0 lines create nothing. `date` is used for everything except bills.
  */
-export function confirmLine(db: Db, userId: string, lineId: string, date = today()) {
+export function confirmLine(db: Db, userId: string, lineId: string, date = today()): ConfirmResult {
 	const line = requireLine(db, userId, lineId);
-	if (line.status === 'done') return;
+	const describe = (type: ConfirmResult['type'], fromId: string | null, when: string) => ({
+		type,
+		amountMinor: line.amountMinor,
+		label: line.label,
+		fromAccountName: accountName(db, userId, fromId),
+		toAccountName: accountName(db, userId, line.toAccountId),
+		date: when
+	});
+	if (line.status === 'done') return describe('none', line.fromAccountId, date);
 	if (!isDate(date)) throw new ValidationError('Date must be YYYY-MM-DD');
 	const p = requirePaycheck(db, userId, line.paycheckId);
 	const from = line.fromAccountId ?? p.accountId;
@@ -481,12 +566,13 @@ export function confirmLine(db: Db, userId: string, lineId: string, date = today
 	if ((line.kind === 'savings' || line.kind === 'debt') && !line.toAccountId) {
 		throw new ValidationError('This line’s account no longer exists');
 	}
+	const earmarked = line.kind === 'spending' && !line.toAccountId;
+	const records = !earmarked && line.amountMinor > 0;
 
 	db.transaction((tx) => {
 		const t = tx as unknown as Db;
 		let txnId: string | null = null;
-		const earmarked = line.kind === 'spending' && !line.toAccountId;
-		if (!earmarked && line.amountMinor > 0) {
+		if (records) {
 			txnId = createTransaction(
 				t,
 				userId,
@@ -518,6 +604,7 @@ export function confirmLine(db: Db, userId: string, lineId: string, date = today
 			.where(and(eq(paycheckLine.id, line.id), eq(paycheckLine.userId, userId)))
 			.run();
 	});
+	return describe(!records ? 'none' : line.toAccountId ? 'transfer' : 'expense', from, when);
 }
 
 /**
@@ -747,32 +834,106 @@ export function listPaychecks(
 	});
 }
 
+// ---------------------------------------------------------------------------
+// Which paycheck home shows
+// ---------------------------------------------------------------------------
+
+/** Every plan's date and window, in no particular order. */
+export function planWindows(db: Db, userId: string): (PlanWindow & { id: string })[] {
+	return db
+		.select({ id: paycheck.id, date: paycheck.date, nextDate: paycheck.nextDate })
+		.from(paycheck)
+		.where(eq(paycheck.userId, userId))
+		.all()
+		.map((p) => ({ id: p.id, date: p.date, windowEnd: windowEnd(p) }));
+}
+
+/** A paycheck that is not planned yet ends up leading home this many days before its payday. */
+export const PLAN_LEAD_DAYS = 2;
+
+export type HomeEntry =
+	| { kind: 'plan'; id: string; date: string }
+	| { kind: 'draft'; date: string; nextDate: string; late: boolean };
+
+type PlanRef = { id: string; date: string; windowEnd: string };
+type Target = { date: string; nextDate: string; late: boolean };
+
+const byDate = <T extends { date: string }>(xs: T[]) =>
+	[...xs].sort((a, b) => a.date.localeCompare(b.date));
+
 /**
- * Which plan the home page shows: the earliest one that is unconfirmed or still ahead, else the
- * latest. Pure; `summaries` in any order.
+ * What leads home (spec 5.3). current: the latest plan whose window holds today; ahead: the
+ * earliest plan after today; target: the payday `paydayToPlan` offers. The earlier of ahead and
+ * target is "next up"; it leads when it is a late draft or at most PLAN_LEAD_DAYS away, or when
+ * nothing is current. A plan whose window has ended never leads. The candidates that don't lead
+ * (at most two) are `others`, by date. Check marks never matter. Pure.
  */
-export function pickHomePaycheck<T extends { date: string; status: PaycheckStatus }>(
-	summaries: T[],
+export function pickHomeView(
+	plans: PlanRef[],
+	target: Target | null,
+	todayDate: string
+): { lead: HomeEntry | null; others: HomeEntry[] } {
+	const sorted = byDate(plans);
+	const planEntry = (p: PlanRef): HomeEntry => ({ kind: 'plan', id: p.id, date: p.date });
+	const current = sorted.filter((p) => p.date <= todayDate && todayDate < p.windowEnd).at(-1);
+	const ahead = sorted.find((p) => p.date > todayDate);
+	const draft: HomeEntry | null = target
+		? { kind: 'draft', date: target.date, nextDate: target.nextDate, late: target.late }
+		: null;
+	const aheadEntry = ahead ? planEntry(ahead) : null;
+	const nextUp =
+		aheadEntry && draft
+			? aheadEntry.date <= draft.date
+				? aheadEntry
+				: draft
+			: (aheadEntry ?? draft);
+	const currentEntry = current ? planEntry(current) : null;
+	const nextUpLeads =
+		!!nextUp &&
+		((nextUp.kind === 'draft' && nextUp.late) || dayDiff(todayDate, nextUp.date) <= PLAN_LEAD_DAYS);
+	const lead = currentEntry && !nextUpLeads ? currentEntry : nextUp;
+	const others = byDate(
+		[currentEntry, aheadEntry, draft].filter((e): e is HomeEntry => !!e && e !== lead)
+	);
+	return { lead, others };
+}
+
+/**
+ * The target `pickHomeView` gets: the suggestion, except that without a pay schedule a plan that
+ * is current or ahead replaces today's draft (amendment A10).
+ */
+export function homeTarget<T extends Target>(
+	suggestion: T,
+	hasSchedule: boolean,
+	plans: PlanWindow[],
 	todayDate: string
 ): T | null {
-	const byDate = [...summaries].sort((a, b) => a.date.localeCompare(b.date));
+	if (!hasSchedule && plans.some((p) => p.windowEnd > todayDate)) return null;
+	return suggestion;
+}
+
+/** The plan reports treat as current: window holds today, else the earliest ahead, else the latest. */
+export function pickCurrentPlan<T extends PlanWindow>(plans: T[], todayDate: string): T | null {
+	const sorted = byDate(plans);
 	return (
-		byDate.find((s) => s.status !== 'confirmed' || s.date >= todayDate) ??
-		byDate[byDate.length - 1] ??
+		sorted.filter((p) => p.date <= todayDate && todayDate < p.windowEnd).at(-1) ??
+		sorted.find((p) => p.date > todayDate) ??
+		sorted.at(-1) ??
 		null
 	);
 }
 
-export interface PaycheckSuggestion {
-	date: string;
-	nextDate: string;
+export interface PaycheckSuggestion extends PaydayOffer {
 	/** Null when there is no pay schedule to take a typical amount from. */
 	amountMinor: number | null;
 	accountId: string | null;
 	incomeCategoryId: string | null;
 }
 
-/** Defaults for the next new paycheck: the next payday without a plan, per the schedule. */
+/**
+ * Defaults for the next new paycheck: the payday `paydayToPlan` offers (never before the
+ * schedule's anchor), or today covering 14 days without a schedule.
+ */
 export function suggestNextPaycheck(
 	db: Db,
 	userId: string,
@@ -785,26 +946,83 @@ export function suggestNextPaycheck(
 		return {
 			date: todayDate,
 			nextDate: addDays(todayDate, DEFAULT_WINDOW_DAYS),
+			late: false,
+			alternative: null,
 			amountMinor: null,
 			accountId: fallbackAccount?.id ?? null,
 			incomeCategoryId: defaultIncomeCategoryId(db, userId)
 		};
 	}
-	const planned = new Set(
-		db
-			.select({ date: paycheck.date })
-			.from(paycheck)
-			.where(and(eq(paycheck.userId, userId), gte(paycheck.date, todayDate)))
-			.all()
-			.map((r) => r.date)
-	);
-	let date = paydayOnOrAfter(schedule, todayDate);
-	while (planned.has(date)) date = nextPayday(schedule, date);
 	return {
-		date,
-		nextDate: nextPayday(schedule, date),
+		...paydayToPlan(schedule, planWindows(db, userId), todayDate),
 		amountMinor: schedule.amountMinor,
 		accountId: schedule.depositAccountId ?? fallbackAccount?.id ?? null,
 		incomeCategoryId: schedule.incomeCategoryId ?? defaultIncomeCategoryId(db, userId)
+	};
+}
+
+/**
+ * Bills due before a payday that are in no plan (the "gap", spec 5.4 and amendment A2): occurrences
+ * with `max(today, the payday before it) <= due < payday`. Empty once the payday has come. The
+ * bound "the payday before it" needs a schedule; without one it is just today.
+ */
+export function billsDueBeforePayday(
+	db: Db,
+	userId: string,
+	todayDate: string,
+	payday: string
+): BillOccurrence[] {
+	if (payday <= todayDate) return [];
+	const schedule = getPaySchedule(db, userId);
+	const previous = schedule ? paydayOnOrBefore(schedule, addDays(payday, -1)) : todayDate;
+	const from = previous > todayDate ? previous : todayDate;
+	return billsDueBetween(db, userId, from, payday).filter((o) => !o.plannedLineId);
+}
+
+export interface PaycheckDraft extends PaydayOffer {
+	amountMinor: number | null;
+	accountId: string | null;
+	accountName: string | null;
+	/** Every bill occurrence in `[date, nextDate)`, marked when already in a plan. */
+	billsDue: BillOccurrence[];
+	/** The gap: unplanned bills due before this payday arrives (only for the offered payday). */
+	dueBeforePayday: BillOccurrence[];
+	/** Whether the person has any bill that is still running. */
+	hasAnyBills: boolean;
+}
+
+/**
+ * The paycheck home shows before it is planned: the offered payday (or `ask.date`, with
+ * `ask.nextDate` when it is later), its bills and the gap. Writes nothing.
+ */
+export function draftPaycheck(
+	db: Db,
+	userId: string,
+	todayDate = today(),
+	ask: { date?: string | null; nextDate?: string | null } = {}
+): PaycheckDraft {
+	const schedule = getPaySchedule(db, userId);
+	const s = suggestNextPaycheck(db, userId, todayDate);
+	const asked = isDate(ask.date) ? ask.date : null;
+	const date = asked ?? s.date;
+	const nextDate =
+		isDate(ask.nextDate) && ask.nextDate > date
+			? ask.nextDate
+			: date === s.date
+				? s.nextDate
+				: schedule
+					? nextPayday(schedule, date)
+					: addDays(date, DEFAULT_WINDOW_DAYS);
+	return {
+		date,
+		nextDate,
+		late: asked ? date < todayDate : s.late,
+		alternative: asked ? null : s.alternative,
+		amountMinor: s.amountMinor,
+		accountId: s.accountId,
+		accountName: accountName(db, userId, s.accountId),
+		billsDue: billsDueBetween(db, userId, date, nextDate),
+		dueBeforePayday: asked || !schedule ? [] : billsDueBeforePayday(db, userId, todayDate, date),
+		hasAnyBills: listBills(db, userId, { asOf: todayDate }).length > 0
 	};
 }

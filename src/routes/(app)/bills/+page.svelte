@@ -20,7 +20,7 @@
 	const confirmDelete = (e: SubmitEvent) => {
 		if (
 			!confirm(
-				'Delete this bill? Its planned lines will be removed from your paychecks. Lines you already ticked are kept.'
+				'Delete this bill? It will be removed from plans you haven’t checked off. Past paychecks and items you already checked off keep it.'
 			)
 		)
 			e.preventDefault();

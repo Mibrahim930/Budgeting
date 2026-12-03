@@ -5,7 +5,7 @@
 	import PaycheckPlan from '$lib/components/PaycheckPlan.svelte';
 	import ProjectedBalances from '$lib/components/ProjectedBalances.svelte';
 	import UpcomingBills from '$lib/components/UpcomingBills.svelte';
-	import { dayLabel } from '$lib/planner/describe';
+	import { dayLabel, dayLabelFor } from '$lib/planner/describe';
 
 	let { data, form } = $props();
 
@@ -27,11 +27,7 @@
 
 <div data-testid="home">
 	<div class="mb-4">
-		<p class="eyebrow">
-			{dayLabel(data.today)}{data.home?.nextDate
-				? ` · next payday ${dayLabel(data.home.nextDate)}`
-				: ''}
-		</p>
+		<p class="eyebrow">{dayLabel(data.today)}</p>
 		<h1 class="display">Paychecks</h1>
 	</div>
 
@@ -74,7 +70,9 @@
 				<section class="card-raised text-center">
 					<h2 class="mb-1 text-sm font-extrabold">No paycheck planned yet</h2>
 					<p class="mb-3 text-sm text-muted">
-						{#if data.suggestNext.amountMinor}
+						{#if data.suggestNext.late}
+							You were paid {dayLabelFor(data.suggestNext.date, data.today)} and haven't planned it yet.
+						{:else if data.suggestNext.amountMinor}
 							Your next payday looks like {dayLabel(data.suggestNext.date)}. Plan where that money
 							goes before it arrives.
 						{:else}

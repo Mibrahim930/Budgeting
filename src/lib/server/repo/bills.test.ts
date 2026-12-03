@@ -134,7 +134,9 @@ describe('bills', () => {
 
 	it('updates and ends a bill', () => {
 		const id = createBill(db, user, rent());
-		updateBill(db, user, id, { ...rent(), amountMinor: 125000, dayOfMonth: 3 });
+		expect(updateBill(db, user, id, { ...rent(), amountMinor: 125000, dayOfMonth: 3 })).toEqual({
+			touched: []
+		});
 		expect(getBill(db, user, id)).toMatchObject({ amountMinor: 125000, dayOfMonth: 3 });
 		expect(() => endBill(db, user, id, '2029-01-01')).toThrow('before the first due date');
 		endBill(db, user, id, '2030-03-03');
@@ -172,13 +174,43 @@ describe('bills', () => {
 		expect(jan9).toMatchObject({
 			billId: netflix,
 			plannedPaycheckId: p,
+			plannedPaycheckDate: '2030-01-03',
 			categoryName: 'Subscriptions',
 			accountName: 'Checking'
 		});
 		expect(jan9.plannedLineId).toBe(getPaycheck(db, user, p)!.lines[0].id);
 		expect(marked.filter((o) => o.plannedLineId)).toHaveLength(1);
-		expect(marked.find((o) => o.billId === rentId)?.plannedLineId).toBeNull();
+		expect(marked.find((o) => o.billId === rentId)).toMatchObject({
+			plannedLineId: null,
+			plannedPaycheckId: null,
+			plannedPaycheckDate: null
+		});
 		expect(billsDueBetween(db, user, '2030-01-10', '2030-01-10')).toEqual([]);
+	});
+
+	it('says which plans an edit changed', () => {
+		const p = createPaycheck(db, user, {
+			date: '2030-01-01',
+			amountMinor: 300000,
+			accountId: checking,
+			nextDate: '2030-02-15'
+		});
+		const id = createBill(db, user, rent());
+		const q = createPaycheck(db, user, {
+			date: '2030-02-15',
+			amountMinor: 300000,
+			accountId: checking,
+			nextDate: '2030-03-15'
+		});
+		// Rent Jan 1 and Feb 1 are in p; Mar 1 joins q on the next change.
+		expect(updateBill(db, user, id, { ...rent(), amountMinor: 125000 }).touched.sort()).toEqual(
+			[p, q].sort()
+		);
+		expect(getPaycheck(db, user, p)!.lines.map((l) => l.amountMinor)).toEqual([125000, 125000]);
+		expect(updateBill(db, user, id, { ...rent(), amountMinor: 125000 })).toEqual({ touched: [] });
+		expect(
+			updateBill(db, user, id, { ...rent(), amountMinor: 125000, dayOfMonth: 5 }).touched.sort()
+		).toEqual([p, q].sort());
 	});
 
 	it('deleting a bill drops planned lines but keeps done ones', () => {

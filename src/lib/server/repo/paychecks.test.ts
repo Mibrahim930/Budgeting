@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client';
-import { paycheckLine, txn } from '../db/schema';
+import { paycheck, paycheckLine, txn } from '../db/schema';
 import { completeOnboarding } from '../onboarding';
 import { makeUser, setupTest } from '../testing/setup';
 import { createAccount, getAccountWithBalance, listAccounts, reconcileAccount } from './accounts';
@@ -9,24 +9,30 @@ import { billsDueBetween, createBill, getBill, listBills } from './bills';
 import { listCategories } from './categories';
 import { createInvite } from './invites';
 import { upsertPaySchedule } from './pay-schedule';
+import { syncBillIntoPlans } from './bill-sync';
 import {
 	addLine,
 	allocateLeftover,
+	billsDueBeforePayday,
 	confirmIncome,
 	confirmLine,
 	createPaycheck,
 	deletePaycheck,
+	draftPaycheck,
 	getLine,
 	getPaycheck,
+	homeTarget,
 	listPaychecks,
-	pickHomePaycheck,
+	pickCurrentPlan,
+	pickHomeView,
+	PLAN_LEAD_DAYS,
+	planWindows,
 	removeLine,
 	suggestNextPaycheck,
 	unconfirmIncome,
 	unconfirmLine,
 	updateLine,
-	updatePaycheck,
-	type PaycheckStatus
+	updatePaycheck
 } from './paychecks';
 import {
 	createTransaction,
@@ -91,6 +97,16 @@ beforeEach(async () => {
 const balance = (id: string) => getAccountWithBalance(db, alice, id)!.balanceMinor;
 const projected = (pid: string) =>
 	Object.fromEntries(getPaycheck(db, alice, pid)!.projected.map((r) => [r.name, r.after]));
+
+/** The owner's gym: $100 on the 7th of every month from Dec 2026. */
+const gymBill = (accountId: string) => ({
+	name: 'Gym membership',
+	amountMinor: 10000,
+	frequency: 'monthly' as const,
+	dayOfMonth: 7,
+	startDate: '2026-12-07',
+	accountId
+});
 
 /** Create the §2.3 paycheck with the bills the window offers, as the "new paycheck" page does. */
 function newExamplePaycheck() {
@@ -325,8 +341,57 @@ describe('paychecks', () => {
 		expect(suggestNextPaycheck(db, bob, '2030-01-05')).toMatchObject({
 			date: '2030-01-05',
 			nextDate: '2030-01-19',
+			late: false,
+			alternative: null,
 			amountMinor: null,
 			accountId: null
+		});
+	});
+
+	it('never suggests a payday before the schedule’s anchor', () => {
+		// The anchor is 2030-01-03; paydays two weeks apart also fall on 2029-12-20 and earlier.
+		for (const day of ['2026-12-03', '2029-12-20', '2029-12-21', '2030-01-02']) {
+			expect(suggestNextPaycheck(db, alice, day)).toMatchObject({
+				date: '2030-01-03',
+				nextDate: '2030-01-17',
+				late: false,
+				alternative: null
+			});
+		}
+	});
+
+	it('suggests a payday that has just passed, late, with the next one as the alternative', () => {
+		const bobChecking = createAccount(db, bob, { name: 'Checking', type: 'checking' });
+		upsertPaySchedule(db, bob, {
+			frequency: 'weekly',
+			amountMinor: 100000,
+			anchorDate: '2026-11-04',
+			depositAccountId: bobChecking
+		});
+		createBill(db, bob, gymBill(bobChecking));
+		// Payday Wed Dec 2 with no plan, opened Thu Dec 3.
+		expect(suggestNextPaycheck(db, bob, '2026-12-03')).toMatchObject({
+			date: '2026-12-02',
+			nextDate: '2026-12-09',
+			late: true,
+			alternative: { date: '2026-12-09', nextDate: '2026-12-16' },
+			accountId: bobChecking
+		});
+		expect(draftPaycheck(db, bob, '2026-12-03').billsDue.map((b) => [b.name, b.dueDate])).toEqual([
+			['Gym membership', '2026-12-07']
+		]);
+		// Nearer the next payday, that one is offered and the late one is the alternative.
+		expect(suggestNextPaycheck(db, bob, '2026-12-07')).toMatchObject({
+			date: '2026-12-09',
+			late: false,
+			alternative: { date: '2026-12-02', nextDate: '2026-12-09' }
+		});
+		// Once Dec 2 is planned it is neither offered nor the alternative.
+		createPaycheck(db, bob, { date: '2026-12-02', amountMinor: 100000, accountId: bobChecking });
+		expect(suggestNextPaycheck(db, bob, '2026-12-03')).toMatchObject({
+			date: '2026-12-09',
+			late: false,
+			alternative: null
 		});
 	});
 
@@ -379,20 +444,293 @@ describe('paychecks', () => {
 		expect(billsDueBetween(db, alice, '2030-01-03', '2030-01-17')[0].plannedLineId).toBeNull();
 	});
 
-	it('picks the home paycheck', () => {
-		const s = (date: string, status: PaycheckStatus) => ({ date, status });
-		expect(pickHomePaycheck([], '2030-01-10')).toBeNull();
-		const all = [
-			s('2030-01-17', 'planned'),
-			s('2030-01-03', 'confirmed'),
-			s('2029-12-20', 'confirmed')
-		];
-		expect(pickHomePaycheck(all, '2030-01-10')?.date).toBe('2030-01-17');
-		expect(pickHomePaycheck([...all, s('2029-12-20', 'partial')], '2030-01-10')?.date).toBe(
-			'2029-12-20'
+	it('reports which bills moved when the plan’s dates change', () => {
+		const p = newExamplePaycheck();
+		expect(updatePaycheck(db, alice, p, { note: 'hi', amountMinor: 210000 })).toEqual({
+			removed: [],
+			added: []
+		});
+		const bills = () =>
+			getPaycheck(db, alice, p)!
+				.lines.filter((l) => l.kind === 'bill')
+				.map((l) => [l.label, l.dueDate, l.status]);
+
+		// Next payday moves to Jan 9: Netflix (due Jan 9) belongs to the next paycheck now.
+		expect(updatePaycheck(db, alice, p, { nextDate: '2030-01-09' })).toEqual({
+			removed: [{ label: 'Netflix', dueDate: '2030-01-09' }],
+			added: []
+		});
+		expect(bills()).toEqual([]);
+
+		// Out to Feb 3: Netflix comes back and Rent (Feb 1) joins.
+		expect(updatePaycheck(db, alice, p, { nextDate: '2030-02-03' })).toEqual({
+			removed: [],
+			added: [
+				{ label: 'Netflix', dueDate: '2030-01-09' },
+				{ label: 'Rent', dueDate: '2030-02-01' }
+			]
+		});
+		expect(bills()).toEqual([
+			['Netflix', '2030-01-09', 'planned'],
+			['Rent', '2030-02-01', 'planned']
+		]);
+
+		// A checked-off bill is never moved; a planned one outside the new window is.
+		const rent = getPaycheck(db, alice, p)!.lines.find((l) => l.label === 'Rent')!.id;
+		confirmLine(db, alice, rent, '2030-02-01');
+		expect(updatePaycheck(db, alice, p, { date: '2030-01-10', nextDate: '2030-01-24' })).toEqual({
+			removed: [{ label: 'Netflix', dueDate: '2030-01-09' }],
+			added: []
+		});
+		expect(bills()).toEqual([['Rent', '2030-02-01', 'done']]);
+
+		// A bill already in another plan stays there.
+		const q = createPaycheck(
+			db,
+			alice,
+			{ date: '2030-02-07', amountMinor: 1000, accountId: checking, nextDate: '2030-02-21' },
+			{
+				billOccurrences: [
+					{
+						billId: listBills(db, alice).find((b) => b.name === 'Netflix')!.id,
+						dueDate: '2030-02-09'
+					}
+				]
+			}
 		);
-		expect(pickHomePaycheck(all.slice(1), '2030-01-10')?.date).toBe('2030-01-03');
-		expect(pickHomePaycheck(all.slice(1), '2030-01-03')?.date).toBe('2030-01-03');
+		expect(updatePaycheck(db, alice, p, { nextDate: '2030-02-14' }).added).toEqual([]);
+		expect(getPaycheck(db, alice, q)!.lines.map((l) => l.dueDate)).toEqual(['2030-02-09']);
+	});
+});
+
+describe('which paycheck home shows', () => {
+	// Spec 5.3 on the owner's weekly Fridays in December 2026. Windows are [date, windowEnd).
+	const plan = (id: string, date: string, windowEnd: string) => ({ id, date, windowEnd });
+	const nov27 = plan('nov27', '2026-11-27', '2026-12-04');
+	const dec4 = plan('dec4', '2026-12-04', '2026-12-11');
+	const draft = (date: string, nextDate: string, late = false) => ({ date, nextDate, late });
+	const asDraft = (date: string, nextDate: string, late = false) => ({
+		kind: 'draft' as const,
+		...draft(date, nextDate, late)
+	});
+	const asPlan = (p: { id: string; date: string }) => ({
+		kind: 'plan' as const,
+		id: p.id,
+		date: p.date
+	});
+
+	it('leads with the next payday once it is close, else the current plan', () => {
+		expect(PLAN_LEAD_DAYS).toBe(2);
+		// Thu Dec 3, nothing planned: the Dec 4 draft.
+		expect(pickHomeView([], draft('2026-12-04', '2026-12-11'), '2026-12-03')).toEqual({
+			lead: asDraft('2026-12-04', '2026-12-11'),
+			others: []
+		});
+		// Thu Dec 3 with Dec 4 planned: that plan, and a row for Dec 11.
+		expect(pickHomeView([dec4], draft('2026-12-11', '2026-12-18'), '2026-12-03')).toEqual({
+			lead: asPlan(dec4),
+			others: [asDraft('2026-12-11', '2026-12-18')]
+		});
+		// Mon Dec 7 and Tue Dec 8: still the Dec 4 plan.
+		for (const day of ['2026-12-07', '2026-12-08']) {
+			expect(pickHomeView([dec4], draft('2026-12-11', '2026-12-18'), day).lead).toEqual(
+				asPlan(dec4)
+			);
+		}
+		// Wed Dec 9: the Dec 11 draft, with a row for the Dec 4 plan.
+		expect(pickHomeView([dec4], draft('2026-12-11', '2026-12-18'), '2026-12-09')).toEqual({
+			lead: asDraft('2026-12-11', '2026-12-18'),
+			others: [asPlan(dec4)]
+		});
+	});
+
+	it('is not stuck on an old plan, and check marks never matter', () => {
+		// An old unticked Nov 27 plan and a Dec 4 plan on Thu Dec 3: the Dec 4 plan.
+		expect(pickHomeView([dec4, nov27], draft('2026-12-11', '2026-12-18'), '2026-12-03')).toEqual({
+			lead: asPlan(dec4),
+			others: [asPlan(nov27), asDraft('2026-12-11', '2026-12-18')]
+		});
+		// Only the Nov 27 plan (ticked or not) on Thu Dec 3: the Dec 4 draft, a row for Nov 27.
+		expect(pickHomeView([nov27], draft('2026-12-04', '2026-12-11'), '2026-12-03')).toEqual({
+			lead: asDraft('2026-12-04', '2026-12-11'),
+			others: [asPlan(nov27)]
+		});
+	});
+
+	it('leads with a late draft, never with an ended plan', () => {
+		// Sat Dec 12: the Dec 4 plan's window ended; the late Dec 11 draft leads.
+		expect(pickHomeView([dec4], draft('2026-12-11', '2026-12-18', true), '2026-12-12')).toEqual({
+			lead: asDraft('2026-12-11', '2026-12-18', true),
+			others: []
+		});
+		// A late draft leads even over a plan whose window still holds today.
+		const long = plan('long', '2026-12-01', '2026-12-31');
+		expect(
+			pickHomeView([long], draft('2026-11-30', '2026-12-07', true), '2026-12-03').lead
+		).toEqual(asDraft('2026-11-30', '2026-12-07', true));
+		// A far-off draft with only an ended plan: the draft still leads.
+		expect(pickHomeView([nov27], draft('2026-12-18', '2026-12-25'), '2026-12-10').lead).toEqual(
+			asDraft('2026-12-18', '2026-12-25')
+		);
+		expect(pickHomeView([nov27], null, '2026-12-10')).toEqual({ lead: null, others: [] });
+	});
+
+	it('without a pay schedule, a current or upcoming plan replaces today’s draft (A10)', () => {
+		const today = draft('2026-12-03', '2026-12-17');
+		const ahead = plan('ahead', '2026-12-20', '2027-01-03');
+		expect(homeTarget(today, false, [ahead], '2026-12-03')).toBeNull();
+		expect(homeTarget(today, false, [dec4], '2026-12-05')).toBeNull();
+		expect(homeTarget(today, false, [nov27], '2026-12-05')).toBe(today);
+		expect(homeTarget(today, true, [ahead], '2026-12-03')).toBe(today);
+		expect(pickHomeView([ahead], null, '2026-12-03')).toEqual({ lead: asPlan(ahead), others: [] });
+	});
+
+	it('picks the current plan for reports', () => {
+		expect(pickCurrentPlan([], '2026-12-03')).toBeNull();
+		const dec11 = plan('dec11', '2026-12-11', '2026-12-18');
+		expect(pickCurrentPlan([dec11, dec4, nov27], '2026-12-05')).toBe(dec4);
+		expect(pickCurrentPlan([dec11, nov27], '2026-12-05')).toBe(dec11);
+		expect(pickCurrentPlan([dec4, nov27], '2026-12-20')).toBe(dec4);
+	});
+
+	it('reads every plan’s window', () => {
+		const p = newExamplePaycheck();
+		const q = createPaycheck(db, alice, {
+			date: '2030-01-17',
+			amountMinor: 1,
+			accountId: checking
+		});
+		db.update(paycheck).set({ nextDate: null }).where(eq(paycheck.id, q)).run();
+		expect(planWindows(db, alice).sort((a, b) => a.date.localeCompare(b.date))).toEqual([
+			{ id: p, date: '2030-01-03', windowEnd: '2030-01-17' },
+			{ id: q, date: '2030-01-17', windowEnd: '2030-01-31' }
+		]);
+		expect(planWindows(db, bob)).toEqual([]);
+	});
+});
+
+describe('the draft for a paycheck not planned yet', () => {
+	let bobChecking: string;
+	beforeEach(() => {
+		bobChecking = createAccount(db, bob, { name: 'Checking', type: 'checking' });
+	});
+	const setUpOwner = () => {
+		upsertPaySchedule(db, bob, {
+			frequency: 'weekly',
+			amountMinor: 100000,
+			anchorDate: '2026-12-04',
+			depositAccountId: bobChecking
+		});
+		createBill(db, bob, gymBill(bobChecking));
+		createBill(db, bob, {
+			name: 'Phone',
+			amountMinor: 4000,
+			frequency: 'monthly',
+			dayOfMonth: 3,
+			startDate: '2026-12-03',
+			accountId: bobChecking
+		});
+	};
+
+	it('shows the owner’s example without writing anything', () => {
+		setUpOwner();
+		const d = draftPaycheck(db, bob, '2026-12-03');
+		expect(d).toMatchObject({
+			date: '2026-12-04',
+			nextDate: '2026-12-11',
+			late: false,
+			alternative: null,
+			amountMinor: 100000,
+			accountId: bobChecking,
+			accountName: 'Checking',
+			hasAnyBills: true
+		});
+		expect(d.billsDue.map((b) => [b.name, b.dueDate, b.amountMinor])).toEqual([
+			['Gym membership', '2026-12-07', 10000]
+		]);
+		// The gap: due today, before this paycheck arrives, and in no plan.
+		expect(d.dueBeforePayday.map((b) => [b.name, b.dueDate])).toEqual([['Phone', '2026-12-03']]);
+		expect(listPaychecks(db, bob)).toEqual([]);
+	});
+
+	it('takes the dates asked for, with no gap', () => {
+		setUpOwner();
+		expect(draftPaycheck(db, bob, '2026-12-03', { date: '2026-12-11' })).toMatchObject({
+			date: '2026-12-11',
+			nextDate: '2026-12-18',
+			late: false,
+			alternative: null,
+			dueBeforePayday: []
+		});
+		const wide = draftPaycheck(db, bob, '2026-12-03', {
+			date: '2026-12-04',
+			nextDate: '2027-01-04'
+		});
+		expect(wide.nextDate).toBe('2027-01-04');
+		expect(wide.billsDue.map((b) => b.dueDate)).toEqual(['2026-12-07', '2027-01-03']);
+		// A next payday that isn't later is ignored; a past date asked for reads late.
+		expect(
+			draftPaycheck(db, bob, '2026-12-03', { date: '2026-11-27', nextDate: '2026-11-20' })
+		).toMatchObject({ nextDate: '2026-12-04', late: true });
+		// On payday there is no gap.
+		expect(draftPaycheck(db, bob, '2026-12-04').dueBeforePayday).toEqual([]);
+	});
+
+	it('marks bills already in another plan', () => {
+		setUpOwner();
+		const gymId = listBills(db, bob).find((b) => b.name === 'Gym membership')!.id;
+		const other = createPaycheck(
+			db,
+			bob,
+			{ date: '2026-12-01', amountMinor: 1000, accountId: bobChecking, nextDate: '2026-12-08' },
+			{ billOccurrences: [{ billId: gymId, dueDate: '2026-12-07' }] }
+		);
+		const d = draftPaycheck(db, bob, '2026-12-03', { date: '2026-12-04' });
+		expect(d.billsDue[0]).toMatchObject({
+			name: 'Gym membership',
+			plannedPaycheckId: other,
+			plannedPaycheckDate: '2026-12-01'
+		});
+	});
+
+	it('without a schedule is dated today for 14 days, with no gap', () => {
+		expect(draftPaycheck(db, bob, '2026-12-03')).toMatchObject({
+			date: '2026-12-03',
+			nextDate: '2026-12-17',
+			late: false,
+			alternative: null,
+			amountMinor: null,
+			accountName: 'Checking',
+			billsDue: [],
+			dueBeforePayday: [],
+			hasAnyBills: false
+		});
+	});
+
+	it('keeps listing bills due before payday after the plan is made (A2)', () => {
+		setUpOwner();
+		const d = draftPaycheck(db, bob, '2026-12-03');
+		const plan = createPaycheck(
+			db,
+			bob,
+			{ date: d.date, amountMinor: 100000, accountId: bobChecking, nextDate: d.nextDate },
+			{ billOccurrences: d.billsDue.map((b) => ({ billId: b.billId, dueDate: b.dueDate })) }
+		);
+		expect(
+			billsDueBeforePayday(db, bob, '2026-12-03', '2026-12-04').map((b) => [b.name, b.dueDate])
+		).toEqual([['Phone', '2026-12-03']]);
+		// Counted only from the payday before: for Fri Dec 11, Phone (Dec 3, in no plan) is before
+		// Dec 4, and the gym (Dec 7) is in a plan.
+		expect(billsDueBetween(db, bob, '2026-11-01', '2026-12-11').map((b) => b.name)).toEqual([
+			'Phone',
+			'Gym membership'
+		]);
+		expect(billsDueBeforePayday(db, bob, '2026-11-01', '2026-12-11')).toEqual([]);
+		expect(billsDueBeforePayday(db, bob, '2026-12-04', '2026-12-04')).toEqual([]);
+		// Once it is in a plan it is no longer a gap.
+		const phone = listBills(db, bob).find((b) => b.name === 'Phone')!.id;
+		addLine(db, bob, plan, { kind: 'bill', billId: phone, dueDate: '2026-12-03' });
+		expect(billsDueBeforePayday(db, bob, '2026-12-03', '2026-12-04')).toEqual([]);
 	});
 });
 
@@ -632,6 +970,109 @@ describe('lines', () => {
 		expect(() => confirmLine(db, alice, savings, 'today')).not.toThrow();
 		unconfirmLine(db, alice, savings);
 		expect(() => confirmLine(db, alice, savings, 'today')).toThrow('YYYY-MM-DD');
+	});
+});
+
+describe('dated items', () => {
+	let p: string;
+	beforeEach(() => {
+		p = newExamplePaycheck();
+	});
+
+	it('stores an optional day on non-bill items and keeps it through edits (A8)', () => {
+		const gift = addLine(db, alice, p, {
+			kind: 'spending',
+			amountMinor: 10000,
+			label: 'Mom’s birthday gift',
+			dueDate: '2030-01-07'
+		});
+		expect(getLine(db, alice, gift)).toMatchObject({ dueDate: '2030-01-07', categoryId: null });
+		updateLine(db, alice, gift, { amountMinor: 12000 });
+		expect(getLine(db, alice, gift)).toMatchObject({ amountMinor: 12000, dueDate: '2030-01-07' });
+		updateLine(db, alice, gift, { dueDate: '2030-01-08' });
+		expect(getLine(db, alice, gift)?.dueDate).toBe('2030-01-08');
+		updateLine(db, alice, gift, { dueDate: '' });
+		expect(getLine(db, alice, gift)?.dueDate).toBeNull();
+		expect(() => updateLine(db, alice, gift, { dueDate: 'soon' })).toThrow('Pick a valid day');
+		expect(() =>
+			addLine(db, alice, p, { kind: 'spending', amountMinor: 1, label: 'x', dueDate: '2030-1-7' })
+		).toThrow('Pick a valid day');
+
+		const savings = addLine(db, alice, p, {
+			kind: 'savings',
+			amountMinor: 100,
+			toAccountId: emergency,
+			dueDate: '2030-01-10'
+		});
+		expect(getLine(db, alice, savings)?.dueDate).toBe('2030-01-10');
+		expect(
+			getLine(db, alice, addLine(db, alice, p, { kind: 'debt', amountMinor: 1, toAccountId: visa }))
+				?.dueDate
+		).toBeNull();
+	});
+
+	it('a bill item’s due date stays the bill’s', () => {
+		const netflix = getPaycheck(db, alice, p)!.lines.find((l) => l.kind === 'bill')!.id;
+		updateLine(db, alice, netflix, { amountMinor: 1600, dueDate: '2030-01-12' });
+		expect(getLine(db, alice, netflix)).toMatchObject({ amountMinor: 1600, dueDate: '2030-01-09' });
+	});
+
+	it('a dated item changes nothing about bills', () => {
+		const before = billsDueBetween(db, alice, '2030-01-01', '2030-03-01');
+		addLine(db, alice, p, {
+			kind: 'spending',
+			amountMinor: 500,
+			label: 'Popcorn',
+			dueDate: '2030-01-09'
+		});
+		addLine(db, alice, p, {
+			kind: 'spending',
+			amountMinor: 500,
+			label: 'Far off',
+			dueDate: '2030-01-07'
+		});
+		expect(billsDueBetween(db, alice, '2030-01-01', '2030-03-01')).toEqual(before);
+		const netflix = listBills(db, alice).find((b) => b.name === 'Netflix')!.id;
+		expect(syncBillIntoPlans(db, alice, netflix)).toEqual({ added: [], touched: [] });
+	});
+});
+
+describe('what a tick recorded', () => {
+	it('describes income, transfers, expenses and nothing', () => {
+		const { p, savings, debt, spending, netflix } = planExample();
+		expect(confirmIncome(db, alice, p)).toEqual({
+			type: 'income',
+			amountMinor: 200000,
+			label: 'Paycheck received',
+			fromAccountName: null,
+			toAccountName: 'Main checking',
+			date: '2030-01-03'
+		});
+		expect(confirmIncome(db, alice, p).type).toBe('none');
+		expect(confirmLine(db, alice, savings, '2030-01-04')).toEqual({
+			type: 'transfer',
+			amountMinor: 10000,
+			label: 'Emergency',
+			fromAccountName: 'Main checking',
+			toAccountName: 'Emergency',
+			date: '2030-01-04'
+		});
+		expect(confirmLine(db, alice, debt, '2030-01-04')).toMatchObject({
+			type: 'transfer',
+			toAccountName: 'Visa'
+		});
+		expect(confirmLine(db, alice, netflix, '2030-01-04')).toEqual({
+			type: 'expense',
+			amountMinor: 1549,
+			label: 'Netflix',
+			fromAccountName: 'Main checking',
+			toAccountName: null,
+			date: '2030-01-09'
+		});
+		expect(confirmLine(db, alice, spending, '2030-01-04').type).toBe('none');
+		// Already done: nothing recorded.
+		expect(confirmLine(db, alice, savings, '2030-01-05').type).toBe('none');
+		expect(balance(emergency)).toBe(35000);
 	});
 });
 

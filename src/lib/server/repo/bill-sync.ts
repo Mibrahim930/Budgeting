@@ -1,4 +1,4 @@
-import { addDays } from '$lib/month';
+import { addDays, today as todayDate } from '$lib/month';
 import { nextOccurrences } from '$lib/planner/occurrences';
 import { and, eq } from 'drizzle-orm';
 import type { Db } from '../db/client';
@@ -12,29 +12,46 @@ export interface AddedBillLine {
 	dueDate: string;
 }
 
+/** The bill as it was before an edit, so items that still show those values can follow it. */
+export interface PreviousBill {
+	name: string;
+	amountMinor: number;
+}
+
 /** Enough paychecks to cover every plan a person could still have open. */
 const ALL_PLANS = 100_000;
 
 /**
  * Keep a bill's planned lines in step with the bill, and put its due dates into every open plan
- * (any paycheck not fully confirmed) whose window `[date, windowEnd)` contains them.
+ * (not fully confirmed, and whose window `[date, windowEnd)` has not ended) that contains them.
  *
- * - Planned lines whose due date is no longer an occurrence, or no longer inside their plan's
- *   window, are removed; the rest are refreshed from the bill (name, amount, accounts, category).
+ * - Lines in a plan whose window has ended (`windowEnd <= today`) are history: never touched.
+ * - Other planned lines whose due date is no longer an occurrence, or no longer inside their
+ *   plan's window, are removed. The rest are refreshed: accounts and category always; the label
+ *   only while it still equals `previous.name` and the amount only while it still equals
+ *   `previous.amountMinor`, so a figure typed into a plan survives. Without `previous`, label and
+ *   amount are left alone.
  * - Occurrences that aren't in any plan yet are added through `addLine`, earliest plan first.
  * - Done lines are never touched.
  *
+ * Returns the added lines and `touched`: ids of plans where a line was added, removed or changed.
  * Call it inside the transaction that wrote the bill.
  */
-export function syncBillIntoPlans(db: Db, userId: string, billId: string): AddedBillLine[] {
+export function syncBillIntoPlans(
+	db: Db,
+	userId: string,
+	billId: string,
+	{ previous, today = todayDate() }: { previous?: PreviousBill; today?: string } = {}
+): { added: AddedBillLine[]; touched: string[] } {
 	const bill = db
 		.select()
 		.from(recurringBill)
 		.where(and(eq(recurringBill.id, billId), eq(recurringBill.userId, userId)))
 		.get();
-	if (!bill) return [];
+	if (!bill) return { added: [], touched: [] };
 
 	const isOccurrence = (date: string) => nextOccurrences(bill, date, addDays(date, 1)).length > 0;
+	const touched = new Set<string>();
 
 	const planned = db
 		.select()
@@ -49,22 +66,28 @@ export function syncBillIntoPlans(db: Db, userId: string, billId: string): Added
 		.all();
 	for (const line of planned) {
 		const p = getPaycheckRow(db, userId, line.paycheckId);
+		if (p && windowEnd(p) <= today) continue;
 		const due = line.dueDate;
 		const where = and(eq(paycheckLine.id, line.id), eq(paycheckLine.userId, userId));
 		if (!p || !due || !isOccurrence(due) || due < p.date || due >= windowEnd(p)) {
 			db.delete(paycheckLine).where(where).run();
+			touched.add(line.paycheckId);
 			continue;
 		}
-		db.update(paycheckLine)
-			.set({
-				label: bill.name,
-				amountMinor: bill.amountMinor,
-				fromAccountId: bill.accountId,
-				toAccountId: bill.payToAccountId,
-				categoryId: bill.categoryId
-			})
-			.where(where)
-			.run();
+		const values = {
+			label: previous && line.label === previous.name ? bill.name : line.label,
+			amountMinor:
+				previous && line.amountMinor === previous.amountMinor ? bill.amountMinor : line.amountMinor,
+			fromAccountId: bill.accountId,
+			toAccountId: bill.payToAccountId,
+			categoryId: bill.categoryId
+		};
+		const changed = (Object.keys(values) as (keyof typeof values)[]).some(
+			(k) => line[k] !== values[k]
+		);
+		if (!changed) continue;
+		db.update(paycheckLine).set(values).where(where).run();
+		touched.add(line.paycheckId);
 	}
 
 	const taken = new Set(
@@ -76,7 +99,7 @@ export function syncBillIntoPlans(db: Db, userId: string, billId: string): Added
 			.map((r) => r.dueDate)
 	);
 	const open = listPaychecks(db, userId, { limit: ALL_PLANS })
-		.filter((p) => p.status !== 'confirmed')
+		.filter((p) => p.status !== 'confirmed' && windowEnd(p) > today)
 		.sort((a, b) => a.date.localeCompare(b.date));
 
 	const added: AddedBillLine[] = [];
@@ -86,7 +109,8 @@ export function syncBillIntoPlans(db: Db, userId: string, billId: string): Added
 			const lineId = addLine(db, userId, p.id, { kind: 'bill', billId, dueDate });
 			taken.add(dueDate);
 			added.push({ paycheckId: p.id, lineId, dueDate });
+			touched.add(p.id);
 		}
 	}
-	return added;
+	return { added, touched: [...touched] };
 }

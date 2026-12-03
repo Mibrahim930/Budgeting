@@ -133,7 +133,7 @@ export function parseLinePatch(f: FormData): LinePatch {
 	const patch: LinePatch = {};
 	if (f.has('amount')) patch.amountMinor = amount(str(f, 'amount'));
 	if (f.has('label')) patch.label = str(f, 'label') || null;
-	for (const k of ['fromAccountId', 'toAccountId', 'categoryId'] as const) {
+	for (const k of ['fromAccountId', 'toAccountId', 'categoryId', 'dueDate'] as const) {
 		if (f.has(k)) patch[k] = str(f, k) || null;
 	}
 	return patch;

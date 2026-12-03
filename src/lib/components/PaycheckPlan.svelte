@@ -170,12 +170,13 @@
 				/>
 			</form>
 			<div class="min-w-0 grow">
-				<label for="income-{uid}" class="block cursor-pointer">
+				<!-- Not a <label>: only the checkbox records, tapping the text does nothing. -->
+				<div>
 					<span class="block text-sm font-bold">Paycheck received</span>
 					<span class="block text-[11px] text-muted">
 						into {paycheck.accountName} · {dayLabel(paycheck.date)}
 					</span>
-				</label>
+				</div>
 				{#if !paycheck.incomeConfirmed && paycheck.matches.income}
 					{@const m = paycheck.matches.income}
 					<form method="POST" action="?/linkIncome" use:enhance={keep} class={chipClass}>
@@ -223,7 +224,7 @@
 					/>
 				</form>
 				<div class="min-w-0 grow">
-					<label for={boxId} class="block cursor-pointer">
+					<div>
 						<span class="block truncate text-sm font-bold {done ? 'text-muted' : ''}">
 							{l.label}
 						</span>
@@ -244,7 +245,7 @@
 						{:else}
 							<span class="block truncate text-[11px] text-muted">{subText(l)}</span>
 						{/if}
-					</label>
+					</div>
 					{#if match}
 						<form method="POST" action="?/linkLine" use:enhance={keep} class={chipClass}>
 							<input type="hidden" name="id" value={l.id} />

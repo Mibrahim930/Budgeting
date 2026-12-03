@@ -401,7 +401,10 @@ export const paycheckLine = sqliteTable(
 		toAccountId: text('to_account_id').references(() => finAccount.id, { onDelete: 'set null' }),
 		categoryId: text('category_id').references(() => category.id, { onDelete: 'set null' }),
 		billId: text('bill_id').references(() => recurringBill.id, { onDelete: 'set null' }),
-		/** The bill occurrence's due date. */
+		/**
+		 * Bill occurrence date, or the day a one-off item is needed by. A bill item is kind = bill
+		 * (a deleted bill leaves bill_id null, and other items can have a due date too).
+		 */
 		dueDate: text('due_date'),
 		status: text('status', { enum: LINE_STATUSES }).notNull().default('planned'),
 		txnId: text('txn_id').references(() => txn.id, { onDelete: 'set null' }),

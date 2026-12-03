@@ -98,6 +98,15 @@ describe('planner forms', () => {
 			label: 'Food',
 			categoryId: null
 		});
+		expect(parseLinePatch(form({ amount: '100', dueDate: '2030-01-07' }))).toEqual({
+			amountMinor: 10000,
+			dueDate: '2030-01-07'
+		});
+		expect(parseLinePatch(form({ dueDate: '' }))).toEqual({ dueDate: null });
+		expect(
+			parseLineForm(form({ kind: 'spending', label: 'Gift', amount: '100', dueDate: '2030-01-07' }))
+				.dueDate
+		).toBe('2030-01-07');
 	});
 
 	it('parses the pay schedule', () => {

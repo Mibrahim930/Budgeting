@@ -6,6 +6,7 @@ import { createAccount, listAccounts } from './accounts';
 import {
 	createBill,
 	createBillAndPlan,
+	deleteBill,
 	endBill,
 	getBill,
 	updateBill,
@@ -21,7 +22,8 @@ import {
 	getLine,
 	getPaycheck,
 	listPaychecks,
-	removeLine
+	removeLine,
+	updateLine
 } from './paychecks';
 
 let db: Db;
@@ -131,7 +133,7 @@ describe('creating a bill', () => {
 		expect(billLines(p, weekly).map((l) => l.dueDate)).toEqual(['2030-01-06', '2030-01-13']);
 		expect(billLines(q, weekly).map((l) => l.dueDate)).toEqual(['2030-01-20', '2030-01-27']);
 		// Syncing again adds nothing new.
-		expect(syncBillIntoPlans(db, alice, weekly)).toEqual([]);
+		expect(syncBillIntoPlans(db, alice, weekly)).toEqual({ added: [], touched: [] });
 	});
 });
 
@@ -202,6 +204,78 @@ describe('updating a bill', () => {
 	});
 });
 
+describe('typed amounts and past plans', () => {
+	it('keeps a name or amount typed into a plan when the bill changes', () => {
+		const id = createBill(db, alice, gym());
+		const [line] = billLines(p, id);
+		updateLine(db, alice, line.id, { amountMinor: 15000 });
+
+		// The label still shows the bill's old name, so it follows; the typed amount stays.
+		expect(updateBill(db, alice, id, gym({ name: 'Gym+', amountMinor: 11000 }))).toEqual({
+			touched: [p]
+		});
+		expect(getLine(db, alice, line.id)).toMatchObject({ label: 'Gym+', amountMinor: 15000 });
+
+		// Typed name and amount both stay; nothing changed, so no plan was touched.
+		updateLine(db, alice, line.id, { label: 'My gym' });
+		expect(updateBill(db, alice, id, gym({ name: 'Gym+', amountMinor: 12000 }))).toEqual({
+			touched: []
+		});
+		expect(getLine(db, alice, line.id)).toMatchObject({ label: 'My gym', amountMinor: 15000 });
+
+		// Accounts and category still follow the bill.
+		expect(
+			updateBill(db, alice, id, gym({ name: 'Gym+', amountMinor: 12000, accountId: visa }))
+		).toEqual({ touched: [p] });
+		expect(getLine(db, alice, line.id)).toMatchObject({ fromAccountId: visa, amountMinor: 15000 });
+	});
+
+	it('does not add a due date to a plan whose window has ended', () => {
+		// The plan covers Jan 3 to Jan 17; on Jan 17 its window has ended.
+		expect(createBillAndPlan(db, alice, gym(), { today: '2030-01-17' }).added).toEqual([]);
+		expect(
+			createBillAndPlan(db, alice, gym({ name: 'Pool' }), { today: '2030-01-16' }).added
+		).toEqual([{ paycheckId: p, lineId: expect.any(String), dueDate: '2030-01-16' }]);
+	});
+
+	it('leaves an ended, unticked plan alone when the bill changes or is deleted (A1)', () => {
+		const id = createBill(db, alice, gym());
+		const [line] = billLines(p, id);
+		const later = { today: '2030-02-01' };
+
+		expect(updateBill(db, alice, id, gym({ amountMinor: 11000 }), later)).toEqual({ touched: [] });
+		expect(getLine(db, alice, line.id)).toMatchObject({
+			amountMinor: 10000,
+			dueDate: '2030-01-16'
+		});
+
+		// Moving the due day would drop the item from an open plan, but not from a past one.
+		updateBill(db, alice, id, gym({ dayOfMonth: 10, startDate: '2030-01-10' }), later);
+		expect(getLine(db, alice, line.id)).toMatchObject({ dueDate: '2030-01-16', status: 'planned' });
+
+		endBill(db, alice, id, '2030-01-12', later);
+		expect(getLine(db, alice, line.id)).toMatchObject({ dueDate: '2030-01-16' });
+
+		deleteBill(db, alice, id, later);
+		expect(getBill(db, alice, id)).toBeUndefined();
+		expect(getLine(db, alice, line.id)).toMatchObject({
+			kind: 'bill',
+			billId: null,
+			label: 'Gym',
+			amountMinor: 10000,
+			status: 'planned'
+		});
+		expect(getPaycheck(db, alice, p)!.totals.left).toBe(190000);
+	});
+
+	it('deleting a bill still clears it from plans that are open', () => {
+		const id = createBill(db, alice, gym());
+		const [line] = billLines(p, id);
+		deleteBill(db, alice, id, { today: '2030-01-16' });
+		expect(getLine(db, alice, line.id)).toBeUndefined();
+	});
+});
+
 describe('ending a bill', () => {
 	it('removes planned lines after the end date and keeps earlier ones', () => {
 		const weekly = createBill(db, alice, {
@@ -243,7 +317,7 @@ describe('isolation', () => {
 
 		// Alice's bill syncs into Alice's plan only; syncing Alice's bill as Bob does nothing.
 		const aliceGym = createBill(db, alice, gym());
-		expect(syncBillIntoPlans(db, bob, aliceGym)).toEqual([]);
+		expect(syncBillIntoPlans(db, bob, aliceGym)).toEqual({ added: [], touched: [] });
 		expect(getPaycheck(db, bob, bobPay)!.lines.map((l) => l.billId)).toEqual([id]);
 		expect(billLines(p, aliceGym)).toHaveLength(1);
 		expect(() => updateBill(db, bob, aliceGym, gym({ accountId: bobChecking }))).toThrow(
