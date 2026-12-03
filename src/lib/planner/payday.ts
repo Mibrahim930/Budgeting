@@ -35,6 +35,77 @@ export function nextPayday(s: PayScheduleInput, after: string): string {
 export const paydayOnOrAfter = (s: PayScheduleInput, date: string): string =>
 	nextPayday(s, addDays(date, -1));
 
+/** The last payday on or before `date`. */
+export function paydayOnOrBefore(s: PayScheduleInput, date: string): string {
+	if (s.frequency === 'weekly' || s.frequency === 'biweekly') {
+		const step = s.frequency === 'weekly' ? 7 : 14;
+		const k = Math.floor(dayDiff(s.anchorDate, date) / step);
+		return addDays(s.anchorDate, k * step);
+	}
+	const days =
+		s.frequency === 'semimonthly'
+			? [s.semiDay1 ?? 1, s.semiDay2 ?? 15]
+			: [dateParts(s.anchorDate).d];
+	const { y, m } = dateParts(date);
+	const candidates = [m - 1, m]
+		.flatMap((month) => days.map((d) => makeDate(y, month, d)))
+		.filter((d) => d <= date)
+		.sort();
+	return candidates[candidates.length - 1];
+}
+
+/** A plan's date and the exclusive end of the window it covers. */
+export interface PlanWindow {
+	date: string;
+	windowEnd: string;
+}
+
+export interface PaydayOffer {
+	date: string;
+	nextDate: string;
+	/** The offered payday is already in the past. */
+	late: boolean;
+	/** The other payday worth offering as a one-tap alternative, if any. */
+	alternative: { date: string; nextDate: string } | null;
+}
+
+/** Guards the "skip planned paydays" loop; no one has this many plans in a row. */
+const MAX_STEPS = 10_000;
+
+/**
+ * Which payday to offer for planning (spec 5.2, with amendment A10 for the alternative).
+ *
+ * L is the last payday on or before today, P the first one after. L is offered when it is on or
+ * after the anchor, no plan covers it, no plan is dated after it, and today is nearer L than P;
+ * it is late when L is before today, and the alternative is then the next unplanned payday.
+ * Otherwise the first unplanned payday on or after the later of today and the anchor is offered,
+ * and L (if it qualified apart from distance) is the alternative.
+ */
+export function paydayToPlan(s: PayScheduleInput, plans: PlanWindow[], today: string): PaydayOffer {
+	const covered = (d: string) => plans.some((p) => p.date <= d && d < p.windowEnd);
+	const firstOpenFrom = (from: string) => {
+		let d = paydayOnOrAfter(s, from);
+		for (let i = 0; covered(d) && i < MAX_STEPS; i++) d = nextPayday(s, d);
+		return d;
+	};
+	const at = (date: string) => ({ date, nextDate: nextPayday(s, date) });
+
+	const last = paydayOnOrBefore(s, today);
+	const next = nextPayday(s, today);
+	const lastOpen = last >= s.anchorDate && !covered(last) && !plans.some((p) => p.date > last);
+
+	if (lastOpen && dayDiff(last, today) < dayDiff(today, next)) {
+		const late = last < today;
+		return { ...at(last), late, alternative: late ? at(firstOpenFrom(next)) : null };
+	}
+	const start = today > s.anchorDate ? today : s.anchorDate;
+	return {
+		...at(firstOpenFrom(start)),
+		late: false,
+		alternative: lastOpen && last < today ? at(last) : null
+	};
+}
+
 /** Paydays `d` with `from <= d < to`, ascending. */
 export function paydaysBetween(s: PayScheduleInput, from: string, to: string): string[] {
 	const out: string[] = [];

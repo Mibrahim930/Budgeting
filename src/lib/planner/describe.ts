@@ -1,4 +1,5 @@
-import { dateParts, weekdayOf } from '$lib/month';
+import { formatMoney } from '$lib/money';
+import { dateParts, dayDiff, weekdayOf } from '$lib/month';
 import type { BillSchedule } from './occurrences';
 
 // Pure text helpers for bills, safe to import from the browser. No Intl, so output is the same
@@ -23,6 +24,16 @@ export function dayLabel(date: string): string {
 	return `${WEEKDAYS[weekdayOf(date)]}, ${MONTHS[m - 1]} ${d}`;
 }
 
+/**
+ * "Fri, Dec 4" in the year of `today`, "Thu, Jan 3, 2030" in any other year. Every sentence the
+ * paycheck sheet prints about a day uses this; pass the server's `today` so SSR and the browser
+ * agree.
+ */
+export function dayLabelFor(date: string, today: string): string {
+	const sameYear = date.slice(0, 4) === today.slice(0, 4);
+	return sameYear ? dayLabel(date) : `${dayLabel(date)}, ${date.slice(0, 4)}`;
+}
+
 /** "May 5, 2030" */
 export function dateLabel(date: string): string {
 	const { y, m, d } = dateParts(date);
@@ -44,5 +55,53 @@ export function describeBill(bill: BillSchedule): string {
 		}
 		case 'once':
 			return `Once on ${dateLabel(bill.startDate)}`;
+	}
+}
+
+/**
+ * The eyebrow over a paycheck that is not planned yet (spec 4.1 item 2): "Payday today",
+ * "Payday tomorrow", "Payday in 3 days" (2 to 6), "Next payday" (7 or more), or "You were paid
+ * Wed, Dec 2" once the day has passed. Without a pay schedule the draft is just dated today, so it
+ * reads "No pay schedule yet" (amendment A10).
+ */
+export function paydayHeadline(
+	today: string,
+	date: string,
+	{ hasSchedule = true }: { hasSchedule?: boolean } = {}
+): string {
+	if (!hasSchedule) return 'No pay schedule yet';
+	const days = dayDiff(today, date);
+	if (days < 0) return `You were paid ${dayLabelFor(date, today)}`;
+	if (days === 0) return 'Payday today';
+	if (days === 1) return 'Payday tomorrow';
+	if (days < 7) return `Payday in ${days} days`;
+	return 'Next payday';
+}
+
+/** What ticking an item or "Paycheck received" recorded. */
+export interface ConfirmResult {
+	/** `none`: nothing was recorded (earmarked spending, a $0 item, or it was already done). */
+	type: 'transfer' | 'expense' | 'income' | 'none';
+	amountMinor: number;
+	label: string;
+	fromAccountName: string | null;
+	toAccountName: string | null;
+	/** The recorded transaction's date. */
+	date: string;
+}
+
+/** The status line after a tick (spec 4.3 item 3). */
+export function describeConfirm(r: ConfirmResult, today: string): string {
+	const money = formatMoney(r.amountMinor);
+	const day = dayLabelFor(r.date, today);
+	switch (r.type) {
+		case 'transfer':
+			return `Moved ${money} from ${r.fromAccountName ?? 'an account'} to ${r.toAccountName ?? 'an account'}.`;
+		case 'expense':
+			return `Recorded ${r.label}, ${money}, from ${r.fromAccountName ?? 'an account'}, dated ${day}.`;
+		case 'income':
+			return `Added ${money} to ${r.toAccountName ?? 'an account'}, dated ${day}.`;
+		case 'none':
+			return 'Marked done.';
 	}
 }
