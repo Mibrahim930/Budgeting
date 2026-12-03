@@ -22,6 +22,7 @@ import {
 	getLine,
 	getPaycheck,
 	homeTarget,
+	linkIncome,
 	listPaychecks,
 	pickCurrentPlan,
 	pickHomeView,
@@ -418,6 +419,48 @@ describe('paychecks', () => {
 		expect(balance(checking)).toBe(100000);
 		expect(balance(other)).toBe(205050);
 		expect(() => updatePaycheck(db, alice, p, { nextDate: '2030-01-01' })).toThrow('after');
+	});
+
+	it('carries only what the edit changes to a linked bank deposit', () => {
+		const p = newExamplePaycheck();
+		const deposit = createTransaction(db, alice, {
+			source: 'simplefin',
+			accountId: checking,
+			date: '2030-01-05',
+			amountMinor: 200000,
+			payeeName: 'ACME PAYROLL'
+		});
+		linkIncome(db, alice, p, deposit);
+		const before = getTransaction(db, alice, deposit)!;
+		updatePaycheck(db, alice, p, { date: '2030-01-03', nextDate: '2030-01-24', note: 'x' });
+		expect(getTransaction(db, alice, deposit)).toMatchObject({
+			date: '2030-01-05',
+			payeeId: before.payeeId,
+			categoryId: before.categoryId
+		});
+		// A new amount reaches it (the action refuses that from Plan mode; the repo keeps them in
+		// step), but its own date and payee stay.
+		updatePaycheck(db, alice, p, { amountMinor: 210000 });
+		expect(getTransaction(db, alice, deposit)).toMatchObject({
+			date: '2030-01-05',
+			amountMinor: 210000,
+			payeeId: before.payeeId
+		});
+	});
+
+	it('lists only the plans asked for', () => {
+		const p = newExamplePaycheck();
+		const q = createPaycheck(db, alice, {
+			date: '2030-01-17',
+			amountMinor: 1000,
+			accountId: checking
+		});
+		expect(listPaychecks(db, alice).map((s) => s.id)).toEqual([q, p]);
+		expect(listPaychecks(db, alice, { ids: [p] }).map((s) => [s.id, s.leftMinor])).toEqual([
+			[p, 200000 - 1549]
+		]);
+		expect(listPaychecks(db, alice, { ids: [] })).toEqual([]);
+		expect(listPaychecks(db, bob, { ids: [p, q] })).toEqual([]);
 	});
 
 	it('refuses to change reconciled income', () => {
@@ -817,6 +860,20 @@ describe('the draft for a paycheck not planned yet', () => {
 		// From today when today is later than that payday.
 		expect(names(billsDueBeforePayday(db, bob, '2026-12-08', '2026-12-11'))).toEqual([]);
 		expect(getPaycheck(db, bob, dec11)!.lines).toEqual([]);
+	});
+
+	it('without a schedule, a plan ahead lists at most 14 days of bills before its payday', () => {
+		createBill(db, bob, gymBill(bobChecking));
+		// Six weeks ahead: the gym is due Dec 7 and Jan 7 before Fri Jan 15, but only the 14 days
+		// before payday count (Jan 1 to Jan 14).
+		expect(
+			billsDueBeforePayday(db, bob, '2026-12-03', '2027-01-15').map((b) => [b.name, b.dueDate])
+		).toEqual([['Gym membership', '2027-01-07']]);
+		expect(billsDueBeforePayday(db, bob, '2026-12-03', '2027-01-06')).toEqual([]);
+		// Closer than 14 days: from today.
+		expect(billsDueBeforePayday(db, bob, '2026-12-03', '2026-12-10').map((b) => b.dueDate)).toEqual(
+			['2026-12-07']
+		);
 	});
 
 	it('ignores a “previous payday” before the schedule’s anchor (A13)', () => {

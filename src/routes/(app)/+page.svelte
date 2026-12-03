@@ -104,7 +104,11 @@
 												href="/?{new URLSearchParams({ plan: o.date, next: o.nextDate })}"
 											>
 												<span class="min-w-0 grow">
-													<span class="font-bold">Next payday {day(o.date)}</span>
+													<span class="font-bold"
+														>{o.late
+															? `Paid ${day(o.date)}, not planned`
+															: `Next payday ${day(o.date)}`}</span
+													>
 													{#if o.amountMinor !== null}· {formatMoney(o.amountMinor)}{/if}
 													·
 													<span class="text-muted"

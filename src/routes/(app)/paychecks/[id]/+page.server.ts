@@ -3,6 +3,7 @@ import { getDb } from '$lib/server/db/client';
 import { loadBillFormOptions, requireUserId } from '$lib/server/page-helpers';
 import { paycheckActions } from '$lib/server/paycheck-actions';
 import { listBills } from '$lib/server/repo/bills';
+import { gapBill } from '$lib/server/repo/home';
 import { billsDueBeforePayday, getPaycheck } from '$lib/server/repo/paychecks';
 import { error } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
@@ -22,11 +23,7 @@ export const load: PageServerLoad = ({ locals, params }) => {
 		paycheck,
 		// Bills due before a payday still to come that no plan has (amendment A2).
 		dueBeforePayday:
-			paycheck.date > now
-				? billsDueBeforePayday(db, userId, now, paycheck.date).map(
-						({ billId, name, dueDate, amountMinor }) => ({ billId, name, dueDate, amountMinor })
-					)
-				: [],
+			paycheck.date > now ? billsDueBeforePayday(db, userId, now, paycheck.date).map(gapBill) : [],
 		hasAnyBills: listBills(db, userId, { asOf: now }).length > 0,
 		...loadBillFormOptions(userId, keep)
 	};

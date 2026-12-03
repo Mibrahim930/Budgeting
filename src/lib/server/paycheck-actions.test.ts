@@ -12,6 +12,7 @@ import {
 import { createBill } from './repo/bills';
 import { createInvite } from './repo/invites';
 import { upsertPaySchedule } from './repo/pay-schedule';
+import { createTransaction, getTransaction } from './repo/transactions';
 import {
 	createPaycheck,
 	defaultDepositAccountId,
@@ -373,7 +374,9 @@ describe('starting, editing and deleting a plan', () => {
 			})
 		).toEqual({
 			saved: true,
-			moved: { removed: [{ label: 'Gym', dueDate: '2029-12-05' }], added: [] }
+			moved: { removed: [{ label: 'Gym', dueDate: '2029-12-05' }], added: [] },
+			// New dates say where the plan now shows; it still leads home.
+			href: '/'
 		});
 		expect(getPaycheck(getDb(), other, plan)).toMatchObject({
 			amountMinor: 95000,
@@ -413,6 +416,51 @@ describe('starting, editing and deleting a plan', () => {
 			})
 		).toMatchObject({ saved: true });
 		expect(getPaycheck(db, other, plan)!.note).toBe('got it');
+	});
+
+	it('never rewrites a linked bank deposit on a note or next-payday save', async () => {
+		const db = getDb();
+		const plan = createPaycheck(db, other, {
+			date: '2030-05-06',
+			nextDate: '2030-05-13',
+			amountMinor: 100000,
+			accountId: otherChecking
+		});
+		// The bank's deposit landed two days after payday, under the employer's name.
+		const deposit = createTransaction(db, other, {
+			source: 'simplefin',
+			accountId: otherChecking,
+			date: '2030-05-08',
+			amountMinor: 100000,
+			payeeName: 'ACME PAYROLL'
+		});
+		expect(await as('linkIncome', { paycheckId: plan, txnId: deposit })).toEqual({ linked: true });
+		const before = getTransaction(db, other, deposit)!;
+
+		// What the "Edit dates or note" form posts: the unchanged payday comes along.
+		expect(
+			await as('updatePaycheck', {
+				paycheckId: plan,
+				date: '2030-05-06',
+				nextDate: '2030-05-13',
+				note: 'hello'
+			})
+		).toMatchObject({ saved: true });
+		expect(
+			await as('updatePaycheck', { paycheckId: plan, date: '2030-05-06', nextDate: '2030-05-20' })
+		).toMatchObject({ saved: true });
+		expect(getPaycheck(db, other, plan)).toMatchObject({ note: 'hello', nextDate: '2030-05-20' });
+		const after = getTransaction(db, other, deposit)!;
+		expect(after).toMatchObject({
+			date: '2030-05-08',
+			amountMinor: 100000,
+			payeeId: before.payeeId,
+			categoryId: before.categoryId,
+			accountId: otherChecking
+		});
+		await as('unconfirmIncome', { paycheckId: plan });
+		expect(getTransaction(db, other, deposit)).toMatchObject({ date: '2030-05-08' });
+		await redirectOf(as('deletePaycheck', { paycheckId: plan }));
 	});
 
 	it('deletePaycheck goes home, and is refused while anything is checked off', async () => {

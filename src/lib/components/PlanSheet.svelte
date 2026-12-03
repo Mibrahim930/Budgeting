@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { centsToInput, parseMoney } from '$lib/money';
 	import { addDays, isDate } from '$lib/month';
 	import { dayLabelFor, describeSaved, paydayHeadline, planHeadline } from '$lib/planner/describe';
@@ -80,10 +82,14 @@
 			: ''
 	);
 
-	let savedMessage = $state('');
-	const confirmDelete = (e: SubmitEvent) => {
-		if (!confirm('Delete this plan? Its items go with it.')) e.preventDefault();
-	};
+	// "Edit dates or note": open on its own state (a save never collapses it), with its own result.
+	// A save that moved the plan off home lands on its page with the message (page.state).
+	const carried = page.state.planSaved ?? '';
+	let editOpen = $state(!!carried);
+	let savedMessage = $state(carried);
+	let editError = $state('');
+	/** The payday as typed, so "Next payday" can't be set on or before it. */
+	let editDate = $derived(plan?.date ?? '');
 </script>
 
 <section
@@ -205,19 +211,32 @@
 	{/if}
 
 	{#if plan}
-		<details class="card min-w-0 md:col-start-1" open={!!savedMessage}>
+		<details class="card min-w-0 md:col-start-1" bind:open={editOpen}>
 			<summary class="cursor-pointer text-sm font-bold">Edit dates or note</summary>
 			<form
 				method="POST"
 				action="?/updatePaycheck"
 				class="mt-3 grid grid-cols-2 gap-3"
-				use:enhance={() => {
+				use:enhance={({ formData }) => {
 					savedMessage = '';
+					editError = '';
+					editOpen = true;
+					const newDate = String(formData.get('date') ?? '') || date;
 					return async ({ result, update }) => {
-						await update({ reset: false });
-						if (result.type === 'success' && result.data?.moved) {
-							savedMessage = describeSaved(result.data.moved as Moved, plan?.date ?? date);
+						if (result.type === 'failure') {
+							editError = String(result.data?.error ?? 'Could not save');
+							return;
 						}
+						if (result.type !== 'success' || !result.data?.moved) return update({ reset: false });
+						const message = describeSaved(result.data.moved as Moved, newDate);
+						const href = typeof result.data.href === 'string' ? result.data.href : null;
+						if (href && page.url.pathname === '/' && href !== '/') {
+							// The plan no longer leads home: follow it, or home would swap in a draft.
+							await goto(href, { state: { planSaved: message } });
+							return;
+						}
+						await update({ reset: false });
+						savedMessage = message;
 					};
 				}}
 			>
@@ -229,7 +248,7 @@
 						id="edit-date-{uid}"
 						type="date"
 						name="date"
-						value={plan.date}
+						bind:value={editDate}
 						readonly={plan.incomeConfirmed}
 						aria-describedby={plan.incomeConfirmed ? `edit-date-hint-${uid}` : undefined}
 						required
@@ -243,7 +262,7 @@
 						type="date"
 						name="nextDate"
 						value={plan.windowEnd}
-						min={isDate(plan.date) ? addDays(plan.date, 1) : undefined}
+						min={isDate(editDate) ? addDays(editDate, 1) : undefined}
 						required
 					/>
 				</div>
@@ -257,7 +276,9 @@
 					<input class="input" id="edit-note-{uid}" name="note" value={plan.note ?? ''} />
 				</div>
 				<div class="col-span-2 flex items-center justify-end gap-3">
-					{#if savedMessage}
+					{#if editError}
+						<p class="error grow" role="alert">{editError}</p>
+					{:else if savedMessage}
 						<p class="grow text-sm font-semibold text-good" role="status">{savedMessage}</p>
 					{/if}
 					<button class="btn">Save</button>
@@ -267,8 +288,10 @@
 				method="POST"
 				action="?/deletePaycheck"
 				class="mt-4 border-t border-hairline pt-4"
-				use:enhance
-				onsubmit={confirmDelete}
+				use:enhance={({ cancel }) => {
+					// Asked inside enhance: its fetch ignores a submit event's preventDefault.
+					if (!confirm('Delete this plan? Its items go with it.')) cancel();
+				}}
 			>
 				<input type="hidden" name="paycheckId" value={plan.id} />
 				<button class="btn-danger" disabled={anyDone}>Delete this plan</button>

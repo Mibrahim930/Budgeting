@@ -5,13 +5,14 @@
 
 	let { data, form } = $props();
 
-	const confirmDelete = (e: SubmitEvent) => {
+	/** Asked inside enhance: its fetch ignores a submit event's preventDefault. */
+	const confirmDelete = ({ cancel }: { cancel: () => void }) => {
 		if (
 			!confirm(
 				'Delete this bill? It will be removed from plans you haven’t checked off. Past paychecks and items you already checked off keep it.'
 			)
 		)
-			e.preventDefault();
+			cancel();
 	};
 </script>
 
@@ -52,7 +53,7 @@
 			<button class="btn-secondary">End this bill today</button>
 		</form>
 	{/if}
-	<form method="POST" action="?/delete" use:enhance onsubmit={confirmDelete}>
+	<form method="POST" action="?/delete" use:enhance={confirmDelete}>
 		<button class="btn-danger">Delete bill</button>
 	</form>
 </div>

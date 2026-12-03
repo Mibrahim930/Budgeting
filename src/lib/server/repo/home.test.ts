@@ -1,0 +1,132 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { Db } from '../db/client';
+import { makeUser, pinToday, setupTest } from '../testing/setup';
+import { createAccount } from './accounts';
+import { createBill, listBills } from './bills';
+import { homeSheet, type HomeSheet } from './home';
+import { upsertPaySchedule } from './pay-schedule';
+import { createPaycheck } from './paychecks';
+
+pinToday();
+
+let db: Db;
+let owner: string;
+let checking: string;
+
+beforeEach(async () => {
+	const t = setupTest();
+	db = t.db;
+	owner = await makeUser(db, t.auth);
+	checking = createAccount(db, owner, { name: 'Checking', type: 'checking' });
+	// The owner's gym: $100 on the 7th of every month.
+	createBill(db, owner, {
+		name: 'Gym membership',
+		amountMinor: 10000,
+		frequency: 'monthly',
+		dayOfMonth: 7,
+		startDate: '2026-12-07',
+		accountId: checking
+	});
+});
+
+/** Paid $1,000 every Friday from Fri Dec 4 2026. */
+const weekly = () =>
+	upsertPaySchedule(db, owner, {
+		frequency: 'weekly',
+		amountMinor: 100000,
+		anchorDate: '2026-12-04',
+		depositAccountId: checking
+	});
+
+const plan = (date: string, nextDate: string, withGym = false) => {
+	const gym = listBills(db, owner)[0].id;
+	return createPaycheck(
+		db,
+		owner,
+		{ date, nextDate, amountMinor: 100000, accountId: checking },
+		{ billOccurrences: withGym ? [{ billId: gym, dueDate: '2026-12-07' }] : [] }
+	);
+};
+
+const sheet = (now: string, ask: { plan?: string; next?: string } = {}): HomeSheet => {
+	const s = homeSheet(db, owner, now, ask);
+	if ('redirect' in s) throw new Error(`redirected to ${s.redirect}`);
+	return s;
+};
+
+describe('what home shows', () => {
+	it('a lead plan, with a row for the next payday not planned yet', () => {
+		weekly();
+		const dec4 = plan('2026-12-04', '2026-12-11', true);
+		const s = sheet('2026-12-03');
+		expect(s.lead).toMatchObject({ kind: 'plan', paycheck: { id: dec4 }, dueBeforePayday: [] });
+		// Fri Dec 11 covers Dec 11 to Dec 17: no bill is due.
+		expect(s.others).toEqual([
+			{
+				kind: 'draft',
+				date: '2026-12-11',
+				nextDate: '2026-12-18',
+				late: false,
+				amountMinor: 100000,
+				billCount: 0,
+				billTotalMinor: 0
+			}
+		]);
+		expect(s).toMatchObject({ hasAnyBills: true, hasPlans: true });
+	});
+
+	it('a lead draft, with a row for the current plan and what is left of it', () => {
+		weekly();
+		const dec4 = plan('2026-12-04', '2026-12-11', true);
+		const s = sheet('2026-12-09');
+		expect(s.lead).toMatchObject({
+			kind: 'draft',
+			offered: true,
+			draft: { date: '2026-12-11' },
+			currentPlan: { id: dec4, date: '2026-12-04' }
+		});
+		expect(s.others).toEqual([
+			{ kind: 'plan', id: dec4, date: '2026-12-04', leftMinor: 90000, dueBeforePayday: [] }
+		]);
+	});
+
+	it('a plan row does not repeat a bill the lead already lists', () => {
+		// No schedule: the Dec 10 plan leads by itself, listing the gym (Dec 7) as due before it.
+		const dec10 = plan('2026-12-10', '2026-12-24');
+		const own = sheet('2026-12-03');
+		expect(own.lead).toMatchObject({
+			kind: 'plan',
+			dueBeforePayday: [{ name: 'Gym membership', dueDate: '2026-12-07' }]
+		});
+		// Asked for Sat Dec 5: its draft lists the gym, so the Dec 10 row doesn't again.
+		const asked = sheet('2026-12-03', { plan: '2026-12-05' });
+		expect(asked.lead).toMatchObject({ kind: 'draft', offered: false, currentPlan: null });
+		expect(asked.lead.kind === 'draft' && asked.lead.draft.billsDue.map((b) => b.dueDate)).toEqual([
+			'2026-12-07'
+		]);
+		expect(asked.others).toEqual([
+			{ kind: 'plan', id: dec10, date: '2026-12-10', leftMinor: 100000, dueBeforePayday: [] }
+		]);
+	});
+
+	it('?plan= opens a plan dated that day, and marks a payday already past as not planned', () => {
+		weekly();
+		const dec4 = plan('2026-12-04', '2026-12-11', true);
+		expect(homeSheet(db, owner, '2026-12-12', { plan: '2026-12-04' })).toEqual({
+			redirect: `/paychecks/${dec4}`
+		});
+		// Sat Dec 12: home offers Fri Dec 11 (late). Asking for Dec 18 lists Dec 11 as a row.
+		expect(sheet('2026-12-12').lead).toMatchObject({ kind: 'draft', draft: { late: true } });
+		const s = sheet('2026-12-12', { plan: '2026-12-18', next: '2026-12-25' });
+		expect(s.lead).toMatchObject({
+			kind: 'draft',
+			offered: false,
+			draft: { date: '2026-12-18', nextDate: '2026-12-25' }
+		});
+		expect(s.others).toEqual([
+			expect.objectContaining({ kind: 'draft', date: '2026-12-11', late: true })
+		]);
+		// A date that isn't one is ignored.
+		expect(sheet('2026-12-12', { plan: 'soon' }).lead).toMatchObject({ offered: true });
+	});
+});

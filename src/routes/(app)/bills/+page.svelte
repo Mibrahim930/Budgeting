@@ -17,13 +17,14 @@
 	const dueLabel = (d: string) =>
 		d.startsWith(year) ? dayLabel(d) : `${dayLabel(d)}, ${d.slice(0, 4)}`;
 
-	const confirmDelete = (e: SubmitEvent) => {
+	/** Asked inside enhance: its fetch ignores a submit event's preventDefault. */
+	const confirmDelete = ({ cancel }: { cancel: () => void }) => {
 		if (
 			!confirm(
 				'Delete this bill? It will be removed from plans you haven’t checked off. Past paychecks and items you already checked off keep it.'
 			)
 		)
-			e.preventDefault();
+			cancel();
 	};
 </script>
 
@@ -94,7 +95,7 @@
 								</button>
 							</form>
 						{/if}
-						<form method="POST" action="?/delete" use:enhance onsubmit={confirmDelete}>
+						<form method="POST" action="?/delete" use:enhance={confirmDelete}>
 							<input type="hidden" name="id" value={b.id} />
 							<button class="text-danger hover:underline" aria-label="Delete {b.name}">
 								Delete

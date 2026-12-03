@@ -11,7 +11,7 @@ import {
 import { planTotals, projectBalances, type PlanTotals } from '$lib/planner/plan-math';
 import { and, asc, desc, eq, gte, inArray, lt, max, sql } from 'drizzle-orm';
 import type { Db } from '../db/client';
-import { paycheck, paycheckLine, txn, type LineKind } from '../db/schema';
+import { payee, paycheck, paycheckLine, txn, type LineKind } from '../db/schema';
 import { newId } from '../id';
 import { getAccount, listAccounts, type AccountRow } from './accounts';
 import { billsDueBetween, getBill, listBills, type BillOccurrence } from './bills';
@@ -166,12 +166,17 @@ export function updatePaycheck(
 	const income = existing.incomeTxnId
 		? getTransaction(db, userId, existing.incomeTxnId)
 		: undefined;
+	// What this edit changes on the plan. Only those fields are carried to the recorded income: a
+	// linked bank deposit can be dated a few days from payday, or have been corrected by hand, and a
+	// note or next-payday edit must never rewrite it.
+	const changed = {
+		date: next.date !== existing.date,
+		amount: next.amountMinor !== existing.amountMinor,
+		account: next.accountId !== existing.accountId,
+		category: next.incomeCategoryId !== existing.incomeCategoryId
+	};
 	const incomeChanged =
-		!!income &&
-		(income.date !== next.date ||
-			income.amountMinor !== next.amountMinor ||
-			income.accountId !== next.accountId ||
-			income.categoryId !== next.incomeCategoryId);
+		!!income && (changed.date || changed.amount || changed.account || changed.category);
 	if (incomeChanged && income.reconciled) {
 		throw new ValidationError('This paycheck’s income is reconciled and can’t change');
 	}
@@ -184,17 +189,29 @@ export function updatePaycheck(
 			.run();
 		if (income && incomeChanged) {
 			updateTransaction(t, userId, income.id, {
-				accountId: next.accountId,
-				date: next.date,
-				amountMinor: next.amountMinor,
-				payeeName: INCOME_PAYEE,
-				categoryId: next.incomeCategoryId,
+				accountId: changed.account ? next.accountId : income.accountId,
+				date: changed.date ? next.date : income.date,
+				amountMinor: changed.amount ? next.amountMinor : income.amountMinor,
+				payeeName: payeeName(t, userId, income.payeeId),
+				categoryId: changed.category ? next.incomeCategoryId : income.categoryId,
 				memo: income.memo
 			});
 		}
 		if (!datesChanged) return { removed: [], added: [] };
 		return syncPlanWindow(t, userId, id, existing, next);
 	});
+}
+
+/** A transaction's payee name, so rewriting the transaction keeps it. */
+function payeeName(db: Db, userId: string, payeeId: string | null): string | null {
+	if (!payeeId) return null;
+	return (
+		db
+			.select({ name: payee.name })
+			.from(payee)
+			.where(and(eq(payee.id, payeeId), eq(payee.userId, userId)))
+			.get()?.name ?? null
+	);
 }
 
 /**
@@ -813,12 +830,13 @@ export interface PaycheckSummary {
 	status: PaycheckStatus;
 }
 
-/** Most recent paychecks first, with totals and status. */
+/** Most recent paychecks first, with totals and status; `ids` keeps only those plans. */
 export function listPaychecks(
 	db: Db,
 	userId: string,
-	{ limit = 24 }: { limit?: number } = {}
+	{ limit = 24, ids }: { limit?: number; ids?: string[] } = {}
 ): PaycheckSummary[] {
+	if (ids && ids.length === 0) return [];
 	const rows = db
 		.select({
 			p: paycheck,
@@ -831,7 +849,7 @@ export function listPaychecks(
 			paycheckLine,
 			and(eq(paycheckLine.paycheckId, paycheck.id), eq(paycheckLine.userId, userId))
 		)
-		.where(eq(paycheck.userId, userId))
+		.where(and(eq(paycheck.userId, userId), ids ? inArray(paycheck.id, ids) : undefined))
 		.groupBy(paycheck.id)
 		.orderBy(desc(paycheck.date), desc(paycheck.createdAt))
 		.limit(limit)
@@ -1004,6 +1022,9 @@ export function suggestNextPaycheck(
  * - when that previous payday is still to come (or is today) and no plan covers it, its own draft
  *   lists those bills and the gap before it, so this list is empty;
  * - a "previous payday" before the schedule's anchor never happened, so it is ignored.
+ *
+ * Without a pay schedule there is no previous payday: the list starts at most 14 days (the default
+ * window) before the payday, so a plan dated weeks ahead does not list every bill until then.
  */
 export function billsDueBeforePayday(
 	db: Db,
@@ -1023,6 +1044,9 @@ export function billsDueBeforePayday(
 			if (previous >= todayDate && !covered) return [];
 			if (previous > from) from = previous;
 		}
+	} else {
+		const windowStart = addDays(payday, -DEFAULT_WINDOW_DAYS);
+		if (windowStart > from) from = windowStart;
 	}
 	return billsDueBetween(db, userId, from, payday).filter((o) => !o.plannedLineId);
 }

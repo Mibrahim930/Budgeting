@@ -9,6 +9,10 @@ declare global {
 			user: SessionData['user'] | null;
 			session: SessionData['session'] | null;
 		}
+		interface PageState {
+			/** "Saved. …" carried to a plan's own page when new dates moved it off home. */
+			planSaved?: string;
+		}
 	}
 }
 

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { admin } from './helpers';
+import { admin, loginAsAdmin } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -70,8 +70,17 @@ test('bills are added, listed with their next due date, and edited', async ({ pa
 	await expect(billRow(page, 'Netflix')).toContainText('$15.99');
 	await expect(billRow(page, 'Rent')).toContainText('$1,200.00');
 
+	// Cancelling a delete keeps the bill, from the list and from its page.
+	page.on('dialog', (d) => d.dismiss());
+	await page.getByRole('button', { name: 'Delete Netflix' }).click();
+	await page.reload();
+	await expect(billRow(page, 'Netflix')).toBeVisible();
+
 	// Back to the §2.3 price, which part 2's dollar figures rely on.
 	await billRow(page, 'Netflix').getByRole('link').click();
+	await page.getByRole('button', { name: 'Delete bill' }).click();
+	await page.reload();
+	await expect(page.getByRole('heading', { name: 'Netflix' })).toBeVisible();
 	await page.getByLabel('Amount').fill('15.49');
 	await page.getByRole('button', { name: 'Save bill' }).click();
 	await expect(page.getByText('Bill saved')).toBeVisible();
@@ -120,6 +129,75 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	await expect(left(page)).toHaveText('$1,984.51');
 	await expect(page.getByText('due Jan 9 · Subscriptions')).toBeVisible();
 	await expect(due.filter({ hasText: 'Netflix' })).toContainText('In this plan');
+	// Rent (Jan 1) is due before this paycheck arrives and in no plan: still listed once planned.
+	await expect(page.getByTestId('due-before-payday')).toContainText('Rent');
+
+	// "Edit dates or note": moving the payday earlier (the next payday before the saved payday) works
+	// in one save and says which bills moved.
+	const edit = page.getByRole('group').filter({ hasText: 'Edit dates or note' });
+	const payday = page.getByRole('textbox', { name: 'Payday', exact: true });
+	const nextPayday = page.getByRole('textbox', { name: 'Next payday', exact: true });
+	const saved = edit.getByRole('status');
+	await page.getByText('Edit dates or note').click();
+	await payday.fill('2029-12-27');
+	await nextPayday.fill('2030-01-03');
+	await edit.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(saved).toContainText('Netflix is now after your next payday and left this plan.');
+	await expect(saved).toContainText('Rent is now before your next payday and joined this plan.');
+	await expect(left(page)).toHaveText('$800.00');
+	// A second save keeps the section open and says what it did.
+	await payday.fill('2030-01-03');
+	await nextPayday.fill('2030-01-17');
+	await edit.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(saved).toContainText('Rent is now before this payday and left this plan.');
+	await expect(saved).toContainText('Netflix is now before your next payday and joined this plan.');
+	await expect(edit).toHaveAttribute('open', '');
+	await expect(left(page)).toHaveText('$1,984.51');
+
+	// A refused save shows why next to Save, and the section stays open. (Some phone browsers don't
+	// enforce a date field's min, so the server's check is what the person sees.)
+	await edit
+		.locator('form')
+		.first()
+		.evaluate((f: HTMLFormElement) => (f.noValidate = true));
+	await payday.fill('2030-01-20');
+	await edit.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(edit.getByRole('alert')).toHaveText('Next payday must be after this one');
+	await expect(edit).toHaveAttribute('open', '');
+	await expect(payday).toHaveValue('2030-01-20');
+
+	// New dates that hand home to another payday follow the plan to its own page, with the message.
+	await page.reload();
+	await page.getByText('Edit dates or note').click();
+	await payday.fill('2030-02-07');
+	await nextPayday.fill('2030-02-21');
+	await edit.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page).toHaveURL(new RegExp(`/paychecks/${paycheckId}$`));
+	// Netflix Jan 9 left, Netflix Feb 9 joined.
+	await expect(saved).toContainText('Netflix is now before this payday and left this plan.');
+	await expect(saved).toContainText('Netflix is now before your next payday and joined this plan.');
+	await payday.fill('2030-01-03');
+	await nextPayday.fill('2030-01-17');
+	await edit.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(saved).toContainText('Netflix is now after your next payday and left this plan.');
+	await expect(page).toHaveURL(new RegExp(`/paychecks/${paycheckId}$`));
+
+	// Cancelling "Delete this plan?" keeps the plan and its items.
+	await page.goto('/');
+	await page.getByText('Edit dates or note').click();
+	page.once('dialog', (d) => d.dismiss());
+	await page.getByRole('button', { name: 'Delete this plan' }).click();
+	await page.reload();
+	await expect(page.getByTestId('plan')).toHaveAttribute('data-paycheck-id', paycheckId);
+	await expect(due.filter({ hasText: 'Netflix' })).toContainText('In this plan');
+	await expect(left(page)).toHaveText('$1,984.51');
+
+	// A draft lists a bill already in another plan with a link to it.
+	await page.goto('/?plan=2030-01-08&next=2030-01-22');
+	await expect(due.filter({ hasText: 'Netflix' })).toContainText(
+		'Wed, Jan 9, 2030 · In your Thu, Jan 3, 2030 plan'
+	);
+	await page.goto('/');
 
 	// Savings: added at $90, then corrected to $100 in the checklist.
 	await picker(page).getByRole('button', { name: 'Savings', exact: true }).click();
@@ -239,6 +317,52 @@ test("the admin cannot see the friend's bills or plans, and sets up a pay schedu
 	await expect(page.getByTestId('home')).toBeVisible();
 	await expect(page.getByText('Set up your pay schedule')).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Plan this paycheck' })).toBeVisible();
+});
+
+// A paycheck with five bills due still fits a phone screen down to "Plan this paycheck".
+test('with five bills due, the draft collapses them and keeps its button above the tab bar', async ({
+	page
+}) => {
+	await loginAsAdmin(page);
+	// Part 3 gave the admin a pay schedule with payday today, covering the next 14 days.
+	const day = (offset: number) => {
+		const d = new Date();
+		d.setDate(d.getDate() + offset);
+		return [d.getFullYear(), d.getMonth() + 1, d.getDate()]
+			.map((n) => String(n).padStart(2, '0'))
+			.join('-');
+	};
+	await page.goto('/bills');
+	for (const [i, name] of ['Water', 'Power', 'Phone', 'Internet', 'Gym'].entries()) {
+		await page.getByRole('button', { name: 'Add bill' }).click();
+		await page.getByLabel('Bill name').fill(name);
+		await page.getByLabel('Amount').fill(`${10 + i}`);
+		await page.getByLabel('How often').selectOption('once');
+		await page.getByLabel('Due date').fill(day(i + 1));
+		await page.getByRole('button', { name: 'Add bill' }).last().click();
+		await expect(billRow(page, name)).toBeVisible();
+	}
+
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/');
+	const due = page.getByRole('list', { name: 'Bills due' }).getByRole('listitem');
+	await expect(due).toHaveCount(3);
+	// The last two (Internet $13, Gym $14) are behind "and 2 more".
+	await expect(page.getByRole('button', { name: 'and 2 more, $27.00' })).toBeVisible();
+	const button = await page.getByRole('button', { name: 'Plan this paycheck' }).boundingBox();
+	const tabBar = await page.getByRole('navigation', { name: 'Main' }).boundingBox();
+	expect(button && tabBar).toBeTruthy();
+	expect(button!.y + button!.height).toBeLessThanOrEqual(tabBar!.y);
+	await page.getByRole('button', { name: 'and 2 more, $27.00' }).click();
+	await expect(due).toHaveCount(5);
+
+	// Hidden rows that are already in another plan add nothing, and say so instead of "$0.00".
+	await page.goto(`/?plan=${day(4)}&next=${day(10)}`);
+	await page.getByRole('button', { name: 'Plan this paycheck' }).click();
+	await expect(page).toHaveURL(/\/paychecks\/[^/]+$/);
+	await page.goto('/');
+	await expect(due).toHaveCount(3);
+	await expect(page.getByRole('button', { name: 'and 2 more in another plan' })).toBeVisible();
 });
 
 // Part 4 (M7): a bank-imported payment is linked to the plan instead of entered twice

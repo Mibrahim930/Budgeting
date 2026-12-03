@@ -51,9 +51,9 @@
 			: bills
 	);
 	const hidden = $derived(bills.slice(shown.length));
-	const hiddenTotal = $derived(
-		hidden.filter((b) => !b.plannedLineId).reduce((t, b) => t + b.amountMinor, 0)
-	);
+	/** What the hidden rows add to this paycheck: bills already in another plan don't count. */
+	const hiddenCounted = $derived(hidden.filter((b) => !b.plannedLineId));
+	const hiddenTotal = $derived(hiddenCounted.reduce((t, b) => t + b.amountMinor, 0));
 	const lineById = $derived(new Map((plan?.lines ?? []).map((l) => [l.id, l])));
 	const shortBy = $derived(
 		amountMinor !== null && setAsideMinor > amountMinor ? setAsideMinor - amountMinor : 0
@@ -104,9 +104,11 @@
 							<div class="min-w-0 grow">
 								<span class="block truncate font-bold text-ink">{b.name}</span>
 								<span class="block text-[11px]">
-									{day(b.dueDate)}{#if b.plannedPaycheckId && !mine}
-										·
-										<a class="font-bold underline" href="/paychecks/{b.plannedPaycheckId}"
+									{day(b.dueDate)}{b.plannedPaycheckId && !mine
+										? ' · '
+										: ''}{#if b.plannedPaycheckId && !mine}<a
+											class="font-bold underline"
+											href="/paychecks/{b.plannedPaycheckId}"
 											>In your {day(b.plannedPaycheckDate ?? b.dueDate)} plan</a
 										>
 									{/if}
@@ -132,10 +134,13 @@
 				<button
 					type="button"
 					class="mt-1 text-xs font-bold underline"
-					aria-expanded="false"
 					onclick={() => (expanded = true)}
 				>
-					and {hidden.length} more, {formatMoney(hiddenTotal)}
+					and {hidden.length} more{hiddenCounted.length
+						? `, ${formatMoney(hiddenTotal)}`
+						: new Set(hidden.map((b) => b.plannedPaycheckId)).size === 1
+							? ' in another plan'
+							: ' in other plans'}
 				</button>
 			{/if}
 			<p class="mt-2 border-t border-warning/20 pt-2 text-sm font-bold">

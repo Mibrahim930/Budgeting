@@ -157,7 +157,12 @@ export const paycheckActions = {
 				'Uncheck “Paycheck received” first to change the amount or the payday'
 			);
 		}
-		return { saved: true, moved: updatePaycheck(db, userId, id, patch) };
+		const moved = updatePaycheck(db, userId, id, patch);
+		// New dates can hand home to another payday; the sheet then follows the plan to its own page.
+		const datesChanged = patch.date !== undefined || patch.nextDate !== undefined;
+		return datesChanged
+			? { saved: true, moved, href: planHref(db, userId, id) }
+			: { saved: true, moved };
 	}),
 	/** Delete a plan (refused while anything is checked off), then go home. */
 	deletePaycheck: async (event: RequestEvent) => {
