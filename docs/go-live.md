@@ -37,6 +37,8 @@ Open the service, then **Variables**, and add:
 
 Any random string of 32 or more characters works for `BETTER_AUTH_SECRET`, so Railway's "generate" button is fine for that one. `DATA_ENCRYPTION_KEY` must be exactly 32 random bytes in base64, so use the command. It's only used once you connect SimpleFIN, but set it now and keep a copy of both in a password manager.
 
+`APP_TIMEZONE` also decides what "today" is (the container's `TZ` is set from it at start-up unless `TZ` is already set), so the home screen counts down to payday in your own time zone rather than the server's.
+
 Leave `ORIGIN` and `BETTER_AUTH_URL` for step 4.
 
 ### 3. Add the disk

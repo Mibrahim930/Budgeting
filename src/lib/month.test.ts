@@ -8,6 +8,7 @@ import {
 	isDate,
 	makeDate,
 	monthsBetween,
+	today,
 	weekdayOf
 } from './month';
 
@@ -18,6 +19,22 @@ describe('month helpers', () => {
 	});
 	it('lists months inclusively', () =>
 		expect(monthsBetween('2026-11', '2027-01')).toEqual(['2026-11', '2026-12', '2027-01']));
+});
+
+describe('today', () => {
+	it('follows the TZ environment variable', () => {
+		const saved = process.env.TZ;
+		try {
+			process.env.TZ = 'America/New_York';
+			// 03:00 UTC on Dec 4 is still 22:00 on Dec 3 in New York.
+			expect(today(new Date('2026-12-04T03:00:00Z'))).toBe('2026-12-03');
+			process.env.TZ = 'UTC';
+			expect(today(new Date('2026-12-04T03:00:00Z'))).toBe('2026-12-04');
+		} finally {
+			if (saved === undefined) delete process.env.TZ;
+			else process.env.TZ = saved;
+		}
+	});
 });
 
 describe('date helpers', () => {
