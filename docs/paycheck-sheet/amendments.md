@@ -118,3 +118,17 @@ The documentation pass replaces every mention of the deleted `pickHomePaycheck` 
 ## A16 — applies in every milestone
 
 Commit subjects describe the change in plain words and never contain milestone or amendment ids ("M2", "A7").
+
+## A17 (carried from the second milestone's verification) — applies in M3
+
+- The pinned summary bar must stay pinned to the very end of the phone page: make it a direct child of the element that spans the whole sheet (or move "After this plan", "Other paychecks" and "Edit dates or note" inside the same sticky container). Today it slides away once those sections are in view.
+- A refused amount ("Enter the pay amount") is shown inside the pinned bar, under the amount field, so it is visible however far the page is scrolled.
+- In the thin bar, the "for bills" segment uses the warning (amber) tone and the "planned" segment the accent tone. Red is used only when the plan is over.
+- The "Paycheck received" row in check-off mode must not wrap its title or sub-text awkwardly at 390px: it has no amount field or ✕, so it should not reserve their columns.
+- A bill in no plan that is due between a plan's window end and the next scheduled payday (possible after someone shortens "Next payday") is counted on the next-payday row of "Other paychecks" and listed by the gap line, so it is never shown nowhere.
+- `billsDueBeforePayday` looks back at most 14 days before the payday in every case, including a schedule whose first payday is far in the future. Add a unit case with the anchor three years ahead.
+
+## A18 (carried) — applies in M6
+
+- The cancelled-confirm bug fixed on plans and bills (`use:enhance` combined with an `onsubmit` that calls `preventDefault`, so "Cancel" still submits) is also in `src/routes/(app)/categories/+page.svelte` (archiving a group or a category) and `src/routes/(app)/settings/bank/+page.svelte` (Disconnect). Fix both the same way (confirm inside `use:enhance`, call `cancel()`), with a test for each where practical.
+- `src/routes/(app)/reports/+page.svelte` links "Plan one" to `/paychecks/new`; point it at `/`.
