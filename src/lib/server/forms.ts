@@ -1,4 +1,5 @@
 import { parseMoney } from '$lib/money';
+import { dateParts, isDate } from '$lib/month';
 import type { BillFrequency, LineKind, PayFrequency } from './db/schema';
 import type { OnboardingInput } from './onboarding';
 import type { BillInput } from './repo/bills';
@@ -78,6 +79,45 @@ export function parseBillForm(f: FormData): BillInput {
 		intervalWeeks: int(f, 'intervalWeeks', 'Weeks'),
 		startDate: str(f, 'startDate'),
 		endedAt: str(f, 'endedAt') || null,
+		accountId: str(f, 'accountId'),
+		categoryId: str(f, 'categoryId') || null,
+		payToAccountId: str(f, 'payToAccountId') || null
+	};
+}
+
+/** The "Repeats" choices of the quick bill form (spec 4.5). */
+export const QUICK_REPEATS = ['monthly', 'weekly', 'biweekly', 'yearly', 'once'] as const;
+export type QuickRepeat = (typeof QUICK_REPEATS)[number];
+
+/**
+ * Parse the quick bill form (QuickBillForm.svelte): a name, an amount, the next charge and how it
+ * repeats; the schedule follows from the next charge (monthly on its day, weekly or every 2 weeks
+ * from it, yearly on its month and day, or once on it). `accountId` may be '' (the caller fills in
+ * the default account).
+ */
+export function parseQuickBillForm(f: FormData): BillInput {
+	const startDate = str(f, 'startDate');
+	if (!isDate(startDate)) throw new ValidationError('Pick the next charge date');
+	const repeat = (str(f, 'repeat') || 'monthly') as QuickRepeat;
+	if (!QUICK_REPEATS.includes(repeat)) throw new ValidationError('Choose how often');
+	const { m, d } = dateParts(startDate);
+	const schedule: Pick<BillInput, 'frequency' | 'dayOfMonth' | 'monthOfYear' | 'intervalWeeks'> =
+		repeat === 'monthly'
+			? { frequency: 'monthly', dayOfMonth: d }
+			: repeat === 'weekly' || repeat === 'biweekly'
+				? { frequency: 'every_n_weeks', intervalWeeks: repeat === 'weekly' ? 1 : 2 }
+				: repeat === 'yearly'
+					? { frequency: 'yearly', monthOfYear: m, dayOfMonth: d }
+					: { frequency: 'once' };
+	return {
+		name: str(f, 'name'),
+		amountMinor: amount(str(f, 'amount')),
+		dayOfMonth: null,
+		monthOfYear: null,
+		intervalWeeks: null,
+		...schedule,
+		startDate,
+		endedAt: repeat === 'once' ? null : str(f, 'endedAt') || null,
 		accountId: str(f, 'accountId'),
 		categoryId: str(f, 'categoryId') || null,
 		payToAccountId: str(f, 'payToAccountId') || null

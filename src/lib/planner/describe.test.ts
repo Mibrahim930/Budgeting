@@ -6,11 +6,14 @@ import {
 	dayLabel,
 	dayLabelFor,
 	describeBill,
+	describeBillAdded,
+	describeBillSaved,
 	describeConfirm,
 	describeSaved,
 	ordinal,
 	paydayHeadline,
 	planHeadline,
+	type BillAddedText,
 	type ConfirmResult
 } from './describe';
 
@@ -227,5 +230,86 @@ describe('dayChoices', () => {
 			min: '2026-12-11',
 			max: '2026-12-11'
 		});
+	});
+});
+
+describe('describeBillAdded', () => {
+	const today = '2026-12-03';
+	const gym: BillAddedText = {
+		name: 'Gym membership',
+		nextDue: '2026-12-07',
+		plans: [],
+		checkedOff: null
+	};
+	const plan = (date: string, leftMinor: number) => ({ paycheckId: `p-${date}`, date, leftMinor });
+
+	it('says which plan it joined, and when that plan is now over (spec 4.5)', () => {
+		expect(describeBillAdded({ ...gym, plans: [plan('2026-12-04', 30000)] }, today)).toBe(
+			"Gym membership added. Due Mon, Dec 7, so it's in your Fri, Dec 4 plan."
+		);
+		expect(
+			describeBillAdded(
+				{ ...gym, name: 'Netflix', nextDue: '2026-12-08', plans: [plan('2026-12-04', -1500)] },
+				today
+			)
+		).toBe(
+			"Netflix added. Due Tue, Dec 8, so it's in your Fri, Dec 4 plan. That plan is now $15.00 over."
+		);
+		expect(
+			describeBillAdded(
+				{ ...gym, plans: [plan('2026-12-04', 100), plan('2026-12-11', -500)] },
+				today
+			)
+		).toBe(
+			"Gym membership added. Due Mon, Dec 7, so it's in your Fri, Dec 4 plan. It's also in your Fri, Dec 11 plan, which is now $5.00 over."
+		);
+	});
+
+	it('says it is due before the next payday on a draft that covers it', () => {
+		const draft = { date: '2026-12-04', nextDate: '2026-12-11' };
+		expect(describeBillAdded(gym, today, draft)).toBe(
+			'Gym membership added. Due Mon, Dec 7, before your next payday.'
+		);
+		// Due on the next payday: that belongs to the next paycheck.
+		expect(describeBillAdded({ ...gym, nextDue: '2026-12-11' }, today, draft)).toBe(
+			"Gym membership added. Next due Fri, Dec 11. You'll see it when you plan that paycheck."
+		);
+	});
+
+	it('otherwise says when it is next due, with the year when it is not this year', () => {
+		expect(describeBillAdded({ ...gym, name: 'Car insurance', nextDue: '2026-12-15' }, today)).toBe(
+			"Car insurance added. Next due Tue, Dec 15. You'll see it when you plan that paycheck."
+		);
+		expect(describeBillAdded({ ...gym, name: 'Rent', nextDue: '2030-01-01' }, today)).toBe(
+			"Rent added. Next due Tue, Jan 1, 2030. You'll see it when you plan that paycheck."
+		);
+		expect(describeBillAdded({ ...gym, nextDue: null }, today)).toBe('Gym membership added.');
+	});
+
+	it('points to a plan that is already checked off (A12)', () => {
+		expect(
+			describeBillAdded({ ...gym, checkedOff: { paycheckId: 'p1', date: '2026-12-04' } }, today, {
+				date: '2026-12-11',
+				nextDate: '2026-12-18'
+			})
+		).toBe(
+			'Gym membership added. Due Mon, Dec 7, inside your Fri, Dec 4 plan, which is already checked off. Add it there if you still need to pay it.'
+		);
+	});
+});
+
+describe('describeBillSaved', () => {
+	it('names the one plan that changed, counts several, or says nothing more (A14)', () => {
+		const today = '2026-12-03';
+		expect(describeBillSaved([], today)).toBe('Bill saved.');
+		expect(describeBillSaved([{ date: '2026-12-04' }], today)).toBe(
+			'Bill saved. Your Fri, Dec 4 plan was updated too.'
+		);
+		expect(describeBillSaved([{ date: '2030-01-03' }], today)).toBe(
+			'Bill saved. Your Thu, Jan 3, 2030 plan was updated too.'
+		);
+		expect(describeBillSaved([{ date: '2026-12-04' }, { date: '2026-12-11' }], today)).toBe(
+			'Bill saved. 2 plans were updated too.'
+		);
 	});
 });

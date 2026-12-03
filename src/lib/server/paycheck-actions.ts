@@ -1,6 +1,7 @@
 import { addDays, today } from '$lib/month';
 import { describeConfirm } from '$lib/planner/describe';
 import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
+import { addBillFromForm } from './bill-actions';
 import { getDb, type Db } from './db/client';
 import { parseLineForm, parseLinePatch, parsePaycheckForm, parsePaycheckPatch } from './forms';
 import { handleValidation, requireUserId } from './page-helpers';
@@ -241,6 +242,21 @@ export const paycheckActions = {
 			return { updated: true };
 		} catch (e) {
 			if (e instanceof ValidationError) return fail(400, { error: e.message, lineId: id });
+			throw e;
+		}
+	},
+	/**
+	 * "Add a bill or subscription" on the sheet (draft or plan): the bill joins every open plan that
+	 * covers its due dates, and `billAdded` says where it landed.
+	 */
+	addBill: async ({ locals, request }: RequestEvent) => {
+		const userId = requireUserId(locals);
+		const form = await request.formData();
+		try {
+			return { billAdded: addBillFromForm(getDb(), userId, form, today()) };
+		} catch (e) {
+			// `bill` marks the refusal as the bill form's, so the sheet shows it there.
+			if (e instanceof ValidationError) return fail(400, { error: e.message, bill: true });
 			throw e;
 		}
 	},

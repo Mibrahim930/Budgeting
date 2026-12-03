@@ -1,8 +1,8 @@
 import { addMonths, isMonth } from '$lib/month';
 import { paydaysBetween } from '$lib/planner/payday';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, lt, ne } from 'drizzle-orm';
 import type { Db } from '../db/client';
-import { paycheckLine } from '../db/schema';
+import { paycheck, paycheckLine } from '../db/schema';
 import { billsDueBetween } from './bills';
 import { getPaySchedule } from './pay-schedule';
 import { listPaychecks, type PaycheckStatus } from './paychecks';
@@ -19,6 +19,16 @@ export interface CalendarCharge {
 	status: ChargeStatus;
 	/** The plan this charge is in, if any. */
 	paycheckId: string | null;
+}
+
+/** A dated item of a plan that is not a bill ("Mom's birthday gift, by Mon, Dec 7"). */
+export interface CalendarItem {
+	lineId: string;
+	label: string;
+	amountMinor: number;
+	dueDate: string;
+	paycheckId: string;
+	done: boolean;
 }
 
 export interface CalendarPaycheck {
@@ -39,6 +49,8 @@ export interface CalendarMonth {
 	paydays: string[];
 	/** Paychecks actually planned in the month. */
 	paychecks: CalendarPaycheck[];
+	/** Plan items other than bills that are dated in the month. */
+	items: CalendarItem[];
 	totals: { dueMinor: number; paidMinor: number; count: number; paidCount: number };
 }
 
@@ -80,6 +92,37 @@ export function calendarMonth(db: Db, userId: string, month: string): CalendarMo
 		.sort((a, b) => a.date.localeCompare(b.date))
 		.map((p) => ({ id: p.id, date: p.date, amountMinor: p.amountMinor, status: p.status }));
 
+	// Not bills by kind: a deleted bill leaves its items with no bill_id, still kind = 'bill'.
+	const items = db
+		.select({
+			lineId: paycheckLine.id,
+			label: paycheckLine.label,
+			amountMinor: paycheckLine.amountMinor,
+			dueDate: paycheckLine.dueDate,
+			paycheckId: paycheckLine.paycheckId,
+			status: paycheckLine.status
+		})
+		.from(paycheckLine)
+		.innerJoin(paycheck, and(eq(paycheck.id, paycheckLine.paycheckId), eq(paycheck.userId, userId)))
+		.where(
+			and(
+				eq(paycheckLine.userId, userId),
+				ne(paycheckLine.kind, 'bill'),
+				gte(paycheckLine.dueDate, from),
+				lt(paycheckLine.dueDate, to)
+			)
+		)
+		.orderBy(asc(paycheckLine.dueDate), asc(paycheckLine.sort))
+		.all()
+		.map((r): CalendarItem => ({
+			lineId: r.lineId,
+			label: r.label,
+			amountMinor: r.amountMinor,
+			dueDate: r.dueDate!,
+			paycheckId: r.paycheckId,
+			done: r.status === 'done'
+		}));
+
 	const paid = charges.filter((c) => c.status === 'paid');
 	return {
 		month,
@@ -88,6 +131,7 @@ export function calendarMonth(db: Db, userId: string, month: string): CalendarMo
 		charges,
 		paydays,
 		paychecks,
+		items,
 		totals: {
 			dueMinor: charges.reduce((a, c) => a + c.amountMinor, 0),
 			paidMinor: paid.reduce((a, c) => a + c.amountMinor, 0),

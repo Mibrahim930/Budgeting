@@ -6,7 +6,8 @@ import {
 	parseOnboardingForm,
 	parsePaycheckForm,
 	parsePaycheckPatch,
-	parsePayScheduleForm
+	parsePayScheduleForm,
+	parseQuickBillForm
 } from './forms';
 import { ValidationError } from './repo/transactions';
 
@@ -50,6 +51,81 @@ describe('planner forms', () => {
 		});
 		expect(() => parseBillForm(form({ amount: 'lots' }))).toThrow(ValidationError);
 		expect(() => parseBillForm(form({ amount: '1', dayOfMonth: '1.5' }))).toThrow('whole number');
+	});
+
+	it('parses the quick bill form: the schedule follows from the next charge', () => {
+		const quick = (repeat: string, extra: Record<string, string> = {}) =>
+			parseQuickBillForm(
+				form({
+					name: ' Gym membership ',
+					amount: '100',
+					startDate: '2030-01-31',
+					repeat,
+					accountId: '',
+					...extra
+				})
+			);
+		const base = {
+			name: 'Gym membership',
+			amountMinor: 10000,
+			startDate: '2030-01-31',
+			endedAt: null,
+			accountId: '',
+			categoryId: null,
+			payToAccountId: null
+		};
+		expect(quick('monthly')).toEqual({
+			...base,
+			frequency: 'monthly',
+			dayOfMonth: 31,
+			monthOfYear: null,
+			intervalWeeks: null
+		});
+		expect(quick('weekly')).toEqual({
+			...base,
+			frequency: 'every_n_weeks',
+			dayOfMonth: null,
+			monthOfYear: null,
+			intervalWeeks: 1
+		});
+		expect(quick('biweekly')).toEqual({
+			...base,
+			frequency: 'every_n_weeks',
+			dayOfMonth: null,
+			monthOfYear: null,
+			intervalWeeks: 2
+		});
+		expect(quick('yearly')).toEqual({
+			...base,
+			frequency: 'yearly',
+			dayOfMonth: 31,
+			monthOfYear: 1,
+			intervalWeeks: null
+		});
+		expect(quick('once', { endedAt: '2030-06-01' })).toEqual({
+			...base,
+			frequency: 'once',
+			dayOfMonth: null,
+			monthOfYear: null,
+			intervalWeeks: null
+		});
+		// "More options".
+		expect(
+			quick('monthly', {
+				accountId: 'a1',
+				categoryId: 'c1',
+				payToAccountId: 'visa',
+				endedAt: '2030-12-31'
+			})
+		).toMatchObject({
+			accountId: 'a1',
+			categoryId: 'c1',
+			payToAccountId: 'visa',
+			endedAt: '2030-12-31'
+		});
+		expect(() => quick('monthly', { startDate: '' })).toThrow('Pick the next charge date');
+		expect(() => quick('daily')).toThrow('Choose how often');
+		expect(() => quick('monthly', { amount: 'lots' })).toThrow('Enter an amount');
 	});
 
 	it('parses a paycheck with its bill checkboxes', () => {

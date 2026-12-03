@@ -140,6 +140,58 @@ export function describeSaved(
 	return ['Saved.', ...new Set(sentences)].join(' ');
 }
 
+/** What adding a bill did (the server's `BillAdded`). */
+export interface BillAddedText {
+	name: string;
+	nextDue: string | null;
+	plans: { paycheckId: string; date: string; leftMinor: number }[];
+	checkedOff: { paycheckId: string; date: string } | null;
+}
+
+/**
+ * The status line after a bill is added (spec 4.5 and amendment A12): where its next due date
+ * landed. `draft` is the window of the not-yet-planned paycheck on screen, if any.
+ */
+export function describeBillAdded(
+	r: BillAddedText,
+	today: string,
+	draft: { date: string; nextDate: string } | null = null
+): string {
+	const day = (d: string) => dayLabelFor(d, today);
+	const added = `${r.name} added.`;
+	if (!r.nextDue) return added;
+	const due = day(r.nextDue);
+	const [first, ...more] = r.plans;
+	if (first) {
+		const over = (p: { leftMinor: number }) => p.leftMinor < 0;
+		return [
+			`${added} Due ${due}, so it's in your ${day(first.date)} plan.`,
+			...(over(first) ? [`That plan is now ${formatMoney(-first.leftMinor)} over.`] : []),
+			...more.map((p) =>
+				over(p)
+					? `It's also in your ${day(p.date)} plan, which is now ${formatMoney(-p.leftMinor)} over.`
+					: `It's also in your ${day(p.date)} plan.`
+			)
+		].join(' ');
+	}
+	if (r.checkedOff) {
+		return `${added} Due ${due}, inside your ${day(r.checkedOff.date)} plan, which is already checked off. Add it there if you still need to pay it.`;
+	}
+	if (draft && draft.date <= r.nextDue && r.nextDue < draft.nextDate) {
+		return `${added} Due ${due}, before your next payday.`;
+	}
+	return `${added} Next due ${due}. You'll see it when you plan that paycheck.`;
+}
+
+/** The line after a bill is edited (spec 4.7, amendment A14): which plans followed the change. */
+export function describeBillSaved(touched: { date: string }[], today: string): string {
+	if (touched.length === 0) return 'Bill saved.';
+	if (touched.length === 1) {
+		return `Bill saved. Your ${dayLabelFor(touched[0].date, today)} plan was updated too.`;
+	}
+	return `Bill saved. ${touched.length} plans were updated too.`;
+}
+
 /** How many day chips "When?" shows before "Later…" (amendment A9). */
 export const DAY_CHIP_LIMIT = 7;
 

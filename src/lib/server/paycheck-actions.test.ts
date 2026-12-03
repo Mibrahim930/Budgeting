@@ -483,3 +483,58 @@ describe('starting, editing and deleting a plan', () => {
 		expect(plans()).toHaveLength(1);
 	});
 });
+
+describe('adding a bill from the sheet', () => {
+	it('addBill puts it in the open plan that covers it and says so; a refusal is marked', async () => {
+		const db = getDb();
+		const me = await makeUser(
+			db,
+			createAuth(db, { withSvelteKitCookies: false }),
+			createInvite(db, userId).code
+		);
+		const mine = createAccount(db, me, { name: 'Everyday', type: 'checking' });
+		const plan = createPaycheck(db, me, {
+			date: '2029-12-07',
+			nextDate: '2029-12-14',
+			amountMinor: 5000,
+			accountId: mine
+		});
+		const as = (fields: Record<string, string>) => {
+			const body = new FormData();
+			for (const [k, v] of Object.entries(fields)) body.append(k, v);
+			return paycheckActions.addBill({
+				locals: { user: { id: me } },
+				request: new Request('http://test/', { method: 'POST', body })
+			} as unknown as RequestEvent);
+		};
+
+		// Today is pinned to Sat Dec 1 2029; no account is posted, so it is paid from Everyday.
+		expect(
+			await as({ name: 'Gym', amount: '100', startDate: '2029-12-10', repeat: 'monthly' })
+		).toEqual({
+			billAdded: {
+				name: 'Gym',
+				nextDue: '2029-12-10',
+				plans: [{ paycheckId: plan, date: '2029-12-07', leftMinor: -5000 }],
+				checkedOff: null
+			}
+		});
+		expect(
+			getPaycheck(db, me, plan)!.lines.map((l) => [l.label, l.dueDate, l.amountMinor])
+		).toEqual([['Gym', '2029-12-10', 10000]]);
+		expect(
+			await as({ name: 'Phone', amount: '', startDate: '2029-12-10', repeat: 'monthly' })
+		).toMatchObject({ status: 400, data: { error: 'Enter an amount', bill: true } });
+		// Another user's account is refused.
+		expect(
+			await as({
+				name: 'Phone',
+				amount: '40',
+				startDate: '2029-12-10',
+				repeat: 'monthly',
+				accountId: checking
+			})
+		).toMatchObject({ status: 400, data: { error: 'Unknown account', bill: true } });
+		expect(getPaycheck(db, me, plan)!.lines).toHaveLength(1);
+	});
+});

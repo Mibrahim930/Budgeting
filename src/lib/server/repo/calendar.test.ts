@@ -5,7 +5,8 @@ import { makeUser, pinToday, setupTest } from '../testing/setup';
 import { createBill } from './bills';
 import { calendarMonth } from './calendar';
 import { createInvite } from './invites';
-import { confirmLine, createPaycheck, getPaycheck } from './paychecks';
+import { addLine, confirmLine, createPaycheck, getPaycheck } from './paychecks';
+import { deleteBill } from './bills';
 import { ValidationError } from './transactions';
 
 pinToday();
@@ -103,6 +104,69 @@ describe('calendarMonth', () => {
 		expect(feb.paychecks).toEqual([]);
 	});
 
+	it("lists dated plan items that are not bills, not bill items or other people's items", () => {
+		const p = createPaycheck(db, alice, {
+			date: '2030-01-03',
+			amountMinor: 200000,
+			accountId: checking,
+			nextDate: '2030-01-17'
+		});
+		const gift = addLine(db, alice, p, {
+			kind: 'spending',
+			label: "Mom's birthday gift",
+			amountMinor: 10000,
+			dueDate: '2030-01-07'
+		});
+		addLine(db, alice, p, { kind: 'spending', label: 'Groceries', amountMinor: 20000 });
+		// A bill item, and one whose bill was then deleted (bill_id null): still bills, not listed.
+		monthly('Gym', 10000, 16);
+		const rent = monthly('Rent', 120000, 10);
+		deleteBill(db, alice, rent, { today: '2029-12-01' });
+		expect(getPaycheck(db, alice, p)!.lines.filter((l) => l.kind === 'bill')).toHaveLength(1);
+		const gone = monthly('Phone', 4000, 12);
+		deleteBill(db, alice, gone, { today: '2030-02-01' });
+		expect(
+			getPaycheck(db, alice, p)!.lines.filter((l) => l.kind === 'bill' && !l.billId)
+		).toHaveLength(1);
+		confirmLine(db, alice, gift, '2030-01-07');
+		// Bob's dated item in his own plan.
+		const bobChecking = completeOnboarding(
+			db,
+			bob,
+			{
+				checking: { name: 'Bob checking', balanceMinor: 0 },
+				savings: [],
+				debts: [],
+				pay: { frequency: 'biweekly', amountMinor: 100000, anchorDate: '2030-01-03' }
+			},
+			'2029-12-01'
+		).checkingId;
+		const bobPlan = createPaycheck(db, bob, {
+			date: '2030-01-03',
+			amountMinor: 100000,
+			accountId: bobChecking
+		});
+		addLine(db, bob, bobPlan, {
+			kind: 'spending',
+			label: 'Bob gift',
+			amountMinor: 500,
+			dueDate: '2030-01-08'
+		});
+
+		expect(calendarMonth(db, alice, '2030-01').items).toEqual([
+			{
+				lineId: gift,
+				label: "Mom's birthday gift",
+				amountMinor: 10000,
+				dueDate: '2030-01-07',
+				paycheckId: p,
+				done: true
+			}
+		]);
+		expect(calendarMonth(db, alice, '2030-02').items).toEqual([]);
+		expect(calendarMonth(db, bob, '2030-01').items.map((i) => i.label)).toEqual(['Bob gift']);
+	});
+
 	it('rejects a bad month', () => {
 		expect(() => calendarMonth(db, alice, '2030-13')).toThrow(ValidationError);
 	});
@@ -114,6 +178,7 @@ describe('calendarMonth', () => {
 			charges: [],
 			paydays: [],
 			paychecks: [],
+			items: [],
 			totals: { dueMinor: 0, paidMinor: 0, count: 0, paidCount: 0 }
 		});
 	});
