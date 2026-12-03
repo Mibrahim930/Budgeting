@@ -109,6 +109,38 @@ describe('what home shows', () => {
 		]);
 	});
 
+	it('counts a bill left between a shortened plan and the next payday, then lists it (A17)', () => {
+		weekly();
+		// The Dec 4 plan's next payday was moved to Wed Dec 9; the phone is due Thu Dec 10.
+		createBill(db, owner, {
+			name: 'Phone',
+			amountMinor: 4000,
+			frequency: 'once',
+			startDate: '2026-12-10',
+			accountId: checking
+		});
+		const dec4 = plan('2026-12-04', '2026-12-09', true);
+		const s = sheet('2026-12-05');
+		expect(s.lead).toMatchObject({ kind: 'plan', paycheck: { id: dec4 } });
+		expect(s.lead.kind === 'plan' && s.lead.paycheck.billsDue.map((b) => b.name)).toEqual([
+			'Gym membership'
+		]);
+		expect(s.others).toEqual([
+			expect.objectContaining({
+				kind: 'draft',
+				date: '2026-12-11',
+				billCount: 1,
+				billTotalMinor: 4000
+			})
+		]);
+		// Two days before Dec 11 its draft leads and lists the phone as due before it arrives.
+		const later = sheet('2026-12-09');
+		expect(later.lead).toMatchObject({ kind: 'draft', draft: { date: '2026-12-11' } });
+		expect(
+			later.lead.kind === 'draft' && later.lead.draft.dueBeforePayday.map((b) => b.name)
+		).toEqual(['Phone']);
+	});
+
 	it('?plan= opens a plan dated that day, and marks a payday already past as not planned', () => {
 		weekly();
 		const dec4 = plan('2026-12-04', '2026-12-11', true);

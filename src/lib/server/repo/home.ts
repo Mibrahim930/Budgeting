@@ -143,7 +143,12 @@ export function homeSheet(
 				}
 			];
 		}
-		const open = billsDueBetween(db, userId, e.date, e.nextDate).filter((b) => !b.plannedLineId);
+		// Its own window, plus what falls due before it in no plan and nowhere else on home (a bill
+		// after a plan whose "Next payday" was moved earlier, amendment A17).
+		const open = [
+			...billsDueBeforePayday(db, userId, now, e.date).filter((b) => !shown.has(key(b))),
+			...billsDueBetween(db, userId, e.date, e.nextDate).filter((b) => !b.plannedLineId)
+		];
 		return [
 			{
 				kind: 'draft',

@@ -892,6 +892,50 @@ describe('the draft for a paycheck not planned yet', () => {
 			['Gym membership', '2026-12-07']
 		]);
 	});
+
+	it('looks back at most 14 days even when the first payday is years ahead (A17)', () => {
+		// Next payday typed as Mon Dec 3 2029, a gym due on the 25th: three years of gym bills come
+		// before that payday, but only the 14 days before it count (Nov 19 to Dec 2, 2029).
+		upsertPaySchedule(db, bob, {
+			frequency: 'biweekly',
+			amountMinor: 100000,
+			anchorDate: '2029-12-03',
+			depositAccountId: bobChecking
+		});
+		createBill(db, bob, { ...gymBill(bobChecking), dayOfMonth: 25, startDate: '2026-12-25' });
+		const d = draftPaycheck(db, bob, '2026-12-03');
+		expect(d.date).toBe('2029-12-03');
+		expect(d.dueBeforePayday.map((b) => [b.name, b.dueDate])).toEqual([
+			['Gym membership', '2029-11-25']
+		]);
+	});
+
+	it('looks back at most 14 days before a monthly payday (A17)', () => {
+		// Paid on the 25th: the payday before Dec 25 is Nov 25, but only Dec 11 to Dec 24 count.
+		upsertPaySchedule(db, bob, {
+			frequency: 'monthly',
+			amountMinor: 100000,
+			anchorDate: '2026-11-25',
+			depositAccountId: bobChecking
+		});
+		createBill(db, bob, { ...gymBill(bobChecking), dayOfMonth: 20, startDate: '2026-12-20' });
+		createBill(db, bob, {
+			...gymBill(bobChecking),
+			name: 'Phone',
+			dayOfMonth: 5,
+			startDate: '2026-12-05'
+		});
+		// Planned without either bill, so both are in no plan.
+		createPaycheck(db, bob, {
+			date: '2026-11-25',
+			amountMinor: 100000,
+			accountId: bobChecking,
+			nextDate: '2026-12-25'
+		});
+		expect(
+			billsDueBeforePayday(db, bob, '2026-11-26', '2026-12-25').map((b) => [b.name, b.dueDate])
+		).toEqual([['Gym membership', '2026-12-20']]);
+	});
 });
 
 describe('lines', () => {

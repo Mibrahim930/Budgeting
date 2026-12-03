@@ -1023,8 +1023,9 @@ export function suggestNextPaycheck(
  *   lists those bills and the gap before it, so this list is empty;
  * - a "previous payday" before the schedule's anchor never happened, so it is ignored.
  *
- * Without a pay schedule there is no previous payday: the list starts at most 14 days (the default
- * window) before the payday, so a plan dated weeks ahead does not list every bill until then.
+ * In every case the list looks back at most 14 days (the default window) before the payday, so a
+ * payday weeks ahead (no schedule, a first payday far in the future, a monthly cadence) does not
+ * list every bill until then (amendment A17).
  */
 export function billsDueBeforePayday(
 	db: Db,
@@ -1034,7 +1035,8 @@ export function billsDueBeforePayday(
 ): BillOccurrence[] {
 	if (payday <= todayDate) return [];
 	const schedule = getPaySchedule(db, userId);
-	let from = todayDate;
+	const windowStart = addDays(payday, -DEFAULT_WINDOW_DAYS);
+	let from = windowStart > todayDate ? windowStart : todayDate;
 	if (schedule) {
 		const previous = paydayOnOrBefore(schedule, addDays(payday, -1));
 		if (previous >= schedule.anchorDate) {
@@ -1044,9 +1046,6 @@ export function billsDueBeforePayday(
 			if (previous >= todayDate && !covered) return [];
 			if (previous > from) from = previous;
 		}
-	} else {
-		const windowStart = addDays(payday, -DEFAULT_WINDOW_DAYS);
-		if (windowStart > from) from = windowStart;
 	}
 	return billsDueBetween(db, userId, from, payday).filter((o) => !o.plannedLineId);
 }
