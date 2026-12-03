@@ -233,8 +233,10 @@ const balance = (raw: string | undefined) => {
 };
 
 /**
- * Parse the onboarding wizard. Savings and debts arrive as hidden JSON rows
- * (`[{ name, balance }]` and `[{ name, type, owed }]`); rows without a name are skipped.
+ * Parse the onboarding wizard. Savings, debts and bills arrive as hidden JSON rows
+ * (`[{ name, balance }]`, `[{ name, type, owed }]` and `[{ name, amount, nextDate }]`); rows
+ * without a name are skipped. The accounts section may be left closed: the checking account is
+ * then "Checking" at $0.
  */
 export function parseOnboardingForm(f: FormData): OnboardingInput {
 	const pay = parsePayScheduleForm(f);
@@ -259,6 +261,14 @@ export function parseOnboardingForm(f: FormData): OnboardingInput {
 			anchorDate: pay.anchorDate,
 			semiDay1: pay.semiDay1,
 			semiDay2: pay.semiDay2
-		}
+		},
+		bills: jsonRows(f, 'bills')
+			.filter((r) => String(r.name ?? '').trim())
+			.map((r) => {
+				const name = String(r.name).trim();
+				const amountMinor = parseMoney(String(r.amount ?? ''));
+				if (amountMinor === null) throw new ValidationError(`Enter an amount for ${name}`);
+				return { name, amountMinor, nextDate: String(r.nextDate ?? '').trim() };
+			})
 	};
 }

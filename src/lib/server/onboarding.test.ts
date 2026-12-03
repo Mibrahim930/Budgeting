@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from './db/client';
 import { completeOnboarding, needsOnboarding, type OnboardingInput } from './onboarding';
 import { createAccount, listAccounts, setAccountArchived } from './repo/accounts';
+import { billsDueBetween, listBills } from './repo/bills';
 import { listCategories } from './repo/categories';
 import { createInvite } from './repo/invites';
 import {
@@ -12,6 +13,19 @@ import {
 } from './repo/pay-schedule';
 import { listTransactions, ValidationError } from './repo/transactions';
 import { makeUser, setupTest } from './testing/setup';
+
+// A bill named "Boom" fails while it is being saved, after the accounts and the schedule are
+// written, to show that setup is all or nothing.
+vi.mock('./repo/bills', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('./repo/bills')>();
+	return {
+		...actual,
+		createBill: (...args: Parameters<typeof actual.createBill>) => {
+			if (args[2].name === 'Boom') throw new ValidationError('Could not save Boom');
+			return actual.createBill(...args);
+		}
+	};
+});
 
 let db: Db;
 let alice: string;
@@ -60,10 +74,74 @@ describe('onboarding', () => {
 		expect(needsOnboarding(db, bob)).toBe(true);
 	});
 
+	it('creates each bill monthly on its day, paid from the new checking account', () => {
+		const { checkingId } = completeOnboarding(
+			db,
+			alice,
+			{
+				...example,
+				bills: [
+					{ name: ' Gym membership ', amountMinor: 10000, nextDate: '2030-01-07' },
+					{ name: 'Phone', amountMinor: 4000, nextDate: '2030-01-31' }
+				]
+			},
+			'2029-12-30'
+		);
+		const bills = listBills(db, alice, { asOf: '2029-12-30' });
+		expect(bills.map((b) => b.name).sort()).toEqual(['Gym membership', 'Phone']);
+		for (const b of bills) {
+			expect(b).toMatchObject({ frequency: 'monthly', accountId: checkingId });
+		}
+		expect(bills.find((b) => b.name === 'Gym membership')).toMatchObject({
+			amountMinor: 10000,
+			dayOfMonth: 7,
+			startDate: '2030-01-07',
+			nextDue: '2030-01-07'
+		});
+		// The 31st falls on the last day of a shorter month.
+		const due = billsDueBetween(db, alice, '2030-01-01', '2030-03-01');
+		expect(due.filter((o) => o.name === 'Phone').map((o) => o.dueDate)).toEqual([
+			'2030-01-31',
+			'2030-02-28'
+		]);
+		expect(listBills(db, bob)).toEqual([]);
+	});
+
+	it('creates nothing when a bill is refused', () => {
+		const bad: [OnboardingInput['bills'], string][] = [
+			[[{ name: 'Gym', amountMinor: 0, nextDate: '2030-01-07' }], 'Enter an amount for Gym'],
+			[[{ name: 'Gym', amountMinor: -100, nextDate: '2030-01-07' }], 'Enter an amount for Gym'],
+			[[{ name: 'Gym', amountMinor: 1.5, nextDate: '2030-01-07' }], 'Enter an amount for Gym'],
+			[[{ name: 'Gym', amountMinor: 100, nextDate: '' }], 'Pick the next charge date for Gym'],
+			[[{ name: 'Gym', amountMinor: 100, nextDate: '2030-02-30' }], 'Pick the next charge date'],
+			[[{ name: ' ', amountMinor: 100, nextDate: '2030-01-07' }], 'Give the bill a name'],
+			// Passes every check, then fails while saving, after Phone and the accounts are written.
+			[
+				[
+					{ name: 'Phone', amountMinor: 4000, nextDate: '2030-01-09' },
+					{ name: 'Boom', amountMinor: 100, nextDate: '2030-01-10' }
+				],
+				'Could not save Boom'
+			]
+		];
+		for (const [bills, message] of bad) {
+			expect(() => completeOnboarding(db, alice, { ...example, bills })).toThrow(message);
+			expect(needsOnboarding(db, alice)).toBe(true);
+		}
+		expect(listAccounts(db, alice)).toHaveLength(0);
+		expect(getPaySchedule(db, alice)).toBeUndefined();
+		expect(listBills(db, alice, { includeEnded: true })).toEqual([]);
+	});
+
 	it('runs only once', () => {
-		completeOnboarding(db, alice, example);
-		expect(() => completeOnboarding(db, alice, example)).toThrow('already set up');
+		const withBill = {
+			...example,
+			bills: [{ name: 'Gym', amountMinor: 10000, nextDate: '2030-01-07' }]
+		};
+		completeOnboarding(db, alice, withBill);
+		expect(() => completeOnboarding(db, alice, withBill)).toThrow('already set up');
 		expect(listAccounts(db, alice)).toHaveLength(4);
+		expect(listBills(db, alice)).toHaveLength(1);
 	});
 
 	it('is not needed once there are accounts (even archived) or a schedule', () => {

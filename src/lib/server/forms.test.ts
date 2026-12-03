@@ -254,6 +254,11 @@ describe('planner forms', () => {
 					{ name: 'Visa', type: 'credit', owed: '300' },
 					{ name: 'Car', type: 'loan', owed: '-50' }
 				]),
+				bills: JSON.stringify([
+					{ name: ' Gym membership ', amount: '100', nextDate: '2030-01-07' },
+					{ name: '', amount: '40', nextDate: '2030-01-09' },
+					{ name: 'Phone', amount: '$40.50', nextDate: '' }
+				]),
 				frequency: 'biweekly',
 				amount: '2000',
 				anchorDate: '2030-01-03'
@@ -272,13 +277,31 @@ describe('planner forms', () => {
 				anchorDate: '2030-01-03',
 				semiDay1: null,
 				semiDay2: null
-			}
+			},
+			// The nameless row is skipped; a missing date is left for completeOnboarding to refuse.
+			bills: [
+				{ name: 'Gym membership', amountMinor: 10000, nextDate: '2030-01-07' },
+				{ name: 'Phone', amountMinor: 4050, nextDate: '' }
+			]
 		});
 		const minimal = parseOnboardingForm(
 			form({ frequency: 'weekly', amount: '1', anchorDate: 'x' })
 		);
 		expect(minimal.checking).toEqual({ name: 'Checking', balanceMinor: 0 });
 		expect(minimal.savings).toEqual([]);
+		expect(minimal.bills).toEqual([]);
+		for (const amount of ['', 'abc']) {
+			expect(() =>
+				parseOnboardingForm(
+					form({
+						frequency: 'weekly',
+						amount: '1',
+						anchorDate: '2030-01-03',
+						bills: JSON.stringify([{ name: 'Gym', amount, nextDate: '2030-01-07' }])
+					})
+				)
+			).toThrow('Enter an amount for Gym');
+		}
 		expect(() =>
 			parseOnboardingForm(form({ savings: '{nope', amount: '1', frequency: 'weekly' }))
 		).toThrow('Invalid form data');

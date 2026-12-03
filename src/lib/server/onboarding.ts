@@ -1,8 +1,9 @@
-import { today } from '$lib/month';
+import { addDays, dateParts, isDate, today } from '$lib/month';
 import { count, eq } from 'drizzle-orm';
 import type { Db } from './db/client';
 import { finAccount, type PayFrequency } from './db/schema';
 import { createAccountWithOpeningBalance } from './repo/accounts';
+import { createBill } from './repo/bills';
 import {
 	defaultIncomeCategoryId,
 	getPaySchedule,
@@ -24,6 +25,8 @@ export interface OnboardingInput {
 		semiDay1?: number | null;
 		semiDay2?: number | null;
 	};
+	/** Bills and subscriptions, each repeating monthly on the day of its next charge. */
+	bills?: { name: string; amountMinor: number; nextDate: string }[];
 }
 
 /** True for a brand-new user: no pay schedule and no accounts (archived ones count). */
@@ -56,11 +59,21 @@ function validate(input: OnboardingInput) {
 		if (checkAmount(d.owedMinor) < 0) throw new ValidationError('Amount owed cannot be negative');
 	}
 	validatePayRhythm(input.pay);
+	for (const b of input.bills ?? []) {
+		const name = checkName(b.name, 'bill');
+		if (!Number.isSafeInteger(b.amountMinor) || b.amountMinor <= 0) {
+			throw new ValidationError(`Enter an amount for ${name}`);
+		}
+		// A real day: "2030-02-30" reads as a date but isn't one.
+		if (!isDate(b.nextDate) || addDays(b.nextDate, 0) !== b.nextDate) {
+			throw new ValidationError(`Pick the next charge date for ${name}`);
+		}
+	}
 }
 
 /**
- * Create the user's starting accounts (with opening balances dated `date`) and their pay schedule,
- * depositing into the new checking account.
+ * Create the user's starting accounts (with opening balances dated `date`), their pay schedule,
+ * depositing into the new checking account, and their bills, paid from it. All or nothing.
  */
 export function completeOnboarding(
 	db: Db,
@@ -82,6 +95,16 @@ export function completeOnboarding(
 			depositAccountId: checkingId,
 			incomeCategoryId: defaultIncomeCategoryId(t, userId)
 		});
+		for (const b of input.bills ?? []) {
+			createBill(t, userId, {
+				name: b.name.trim(),
+				amountMinor: b.amountMinor,
+				frequency: 'monthly',
+				dayOfMonth: dateParts(b.nextDate).d,
+				startDate: b.nextDate,
+				accountId: checkingId
+			});
+		}
 		return { checkingId };
 	});
 }
