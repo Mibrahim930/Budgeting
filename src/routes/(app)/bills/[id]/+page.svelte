@@ -5,6 +5,18 @@
 
 	let { data, form } = $props();
 
+	/** Its first charge is still ahead: there is nothing to stop yet (delete it instead). */
+	const notStarted = $derived(data.today < data.bill.startDate);
+
+	// After a save or a stop, bring what it said into view: the message sits above the form, and on a
+	// phone Save is at the bottom of a long page.
+	let messages = $state<HTMLElement>();
+	$effect(() => {
+		if (!form || !messages) return;
+		const said = messages.querySelector('[role="status"], [role="alert"]') ?? messages;
+		said.scrollIntoView({ block: 'nearest' });
+	});
+
 	// Asked inside enhance: its fetch ignores a submit event's preventDefault. Past paychecks keep
 	// the bill either way (a stop or delete never changes a plan whose window has ended).
 	const confirmStop = ({ cancel }: { cancel: () => void }) => {
@@ -41,27 +53,40 @@
 		again.
 	</p>
 {/if}
-{#if form && 'saved' in form && form.touched}
-	<p class="mb-4 rounded-control bg-good-tint px-3 py-2 text-sm text-good" role="status">
-		{describeBillSaved(form.touched, data.today)}
-	</p>
-{:else if form && 'ended' in form}
-	<p class="mb-4 rounded-control bg-good-tint px-3 py-2 text-sm text-good" role="status">
-		Bill stopped. Nothing is due after today.
+<div class="scroll-mt-20" bind:this={messages}>
+	{#if form && 'saved' in form && form.touched}
+		<p
+			class="mb-4 scroll-mt-20 rounded-control bg-good-tint px-3 py-2 text-sm text-good"
+			role="status"
+		>
+			{describeBillSaved(form.touched, data.today)}
+		</p>
+	{:else if form && 'ended' in form}
+		<p
+			class="mb-4 scroll-mt-20 rounded-control bg-good-tint px-3 py-2 text-sm text-good"
+			role="status"
+		>
+			Bill stopped. Nothing is due after today.
+		</p>
+	{/if}
+
+	<BillForm
+		accounts={data.accounts}
+		groups={data.groups}
+		action="?/update"
+		initial={data.bill}
+		submitLabel="Save bill"
+		error={form?.error}
+	/>
+</div>
+
+{#if !data.ended && notStarted}
+	<p class="mt-4 text-sm text-muted">
+		{data.bill.name} hasn't charged yet, so there is nothing to stop. Delete it if you don't need it.
 	</p>
 {/if}
-
-<BillForm
-	accounts={data.accounts}
-	groups={data.groups}
-	action="?/update"
-	initial={data.bill}
-	submitLabel="Save bill"
-	error={form?.error}
-/>
-
 <div class="mt-4 flex flex-wrap gap-2">
-	{#if !data.ended}
+	{#if !data.ended && !notStarted}
 		<form method="POST" action="?/end" use:enhance={confirmStop}>
 			<button class="btn-secondary">Stop this bill</button>
 		</form>

@@ -10,7 +10,8 @@
 	import Money from './Money.svelte';
 	import PlanItemRow from './PlanItemRow.svelte';
 	import QuickBillForm from './QuickBillForm.svelte';
-	import { notSaved, refresh } from './save-in-place';
+	import { tick } from 'svelte';
+	import { notSaved, refresh, revealAboveTabBar } from './save-in-place';
 	import type { CategoryGroupOption, GapBill, RowDrafts } from './types';
 
 	let {
@@ -110,6 +111,31 @@
 	/** The bill form, open in place (and kept open while the page reports a refused add). */
 	let formOpen = $state(false);
 	const showForm = $derived(formOpen || !!billForm?.error);
+	let formBox = $state<HTMLElement>();
+
+	async function toggleForm() {
+		formOpen = !showForm;
+		if (!formOpen) return;
+		// On a phone, bring the whole form, down to "Add bill", clear of the tab bar.
+		await tick();
+		const submit = formBox?.querySelector('button:not([type="button"])');
+		if (formBox && submit) revealAboveTabBar(formBox, submit);
+	}
+
+	/**
+	 * The sentence after a bill is added, while it is still true: it goes once anything on the sheet
+	 * is saved after it (a row's amount, an item, the paycheck amount), since a later save can change
+	 * what it says ("That plan is now $50.00 over."). Each save brings new data from the server, so
+	 * the data the sentence came with marks it.
+	 */
+	const stamp = $derived(plan?.lines ?? bills);
+	const stampOf = new WeakMap<BillAddedText, unknown>();
+	const added = $derived.by(() => {
+		const a = billForm?.added;
+		if (!a) return null;
+		if (!stampOf.has(a)) stampOf.set(a, stamp);
+		return stampOf.get(a) === stamp ? a : null;
+	});
 
 	/** "Add it" on its way, by bill occurrence: a second tap is ignored rather than refused. */
 	let adding = $state<string[]>([]);
@@ -250,10 +276,13 @@
 			type="button"
 			class="mt-3 inline-flex min-h-9 items-center text-sm font-bold {amber ? 'underline' : 'link'}"
 			aria-expanded={showForm}
-			onclick={() => (formOpen = !showForm)}>Add a bill or subscription</button
+			onclick={toggleForm}>Add a bill or subscription</button
 		>
 		{#if showForm}
-			<div class="mt-2 rounded-row border border-hairline bg-surface p-3 text-ink">
+			<div
+				class="mt-2 rounded-row border border-hairline bg-surface p-3 text-ink"
+				bind:this={formBox}
+			>
 				<QuickBillForm
 					accounts={billForm.accounts}
 					groups={billForm.groups}
@@ -267,12 +296,13 @@
 					onsaved={() => (formOpen = false)}
 				/>
 			</div>
-		{:else if billForm.added}
+		{:else if added}
 			<BillAddedStatus
 				class="mt-1 {amber ? '' : 'text-good'}"
-				added={billForm.added}
+				{added}
 				{today}
 				draft={draftWindow}
+				planOnScreen={plan?.id ?? null}
 			/>
 		{/if}
 	{:else}

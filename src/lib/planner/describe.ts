@@ -1,6 +1,6 @@
 import { formatMoney } from '$lib/money';
 import { addDays, dateParts, dayDiff, weekdayOf } from '$lib/month';
-import type { BillSchedule } from './occurrences';
+import { nextOccurrences, type BillSchedule } from './occurrences';
 
 // Pure text helpers for bills, safe to import from the browser. No Intl, so output is the same
 // on every server and phone.
@@ -142,15 +142,38 @@ export function describeSaved(
 
 /** What adding a bill did (the server's `BillAdded`). */
 export interface BillAddedText {
+	/** The new bill's id. */
+	id: string;
 	name: string;
+	/** Its next due date on or after today; null when it has none left (a "Just once" in the past). */
 	nextDue: string | null;
-	plans: { paycheckId: string; date: string; leftMinor: number }[];
+	/**
+	 * The plans its due dates went into, earliest first: the first due date each took, and what
+	 * each has left after the add.
+	 */
+	plans: { paycheckId: string; date: string; leftMinor: number; dueDate: string }[];
+	/**
+	 * A fully checked-off plan whose window holds `nextDue`: nothing is added to it, so the person is
+	 * told to add it there themselves (amendment A12). Null otherwise.
+	 */
 	checkedOff: { paycheckId: string; date: string } | null;
+	/**
+	 * The payday of the next paycheck when `nextDue` comes before it arrives and is in no plan: no
+	 * plan will ever list that charge. Null otherwise.
+	 */
+	beforePayday: string | null;
+	/** The bill's schedule, to find a due date inside a not-yet-planned paycheck on screen. */
+	schedule: BillSchedule;
 }
 
 /**
- * The status line after a bill is added (spec 4.5 and amendment A12): where its next due date
- * landed. `draft` is the window of the not-yet-planned paycheck on screen, if any.
+ * The status line after a bill is added (spec 4.5 and amendment A12): where its due dates landed.
+ * `draft` is the window of the not-yet-planned paycheck on screen, if any: a due date inside it
+ * (past days included, for a late paycheck) is said first when it is the earliest.
+ *
+ * Each thing worth saying has a date: a plan it joined, a checked-off plan it would belong to, the
+ * draft on screen, or "before your next paycheck arrives". The earliest leads, the others follow as
+ * "It's also ..."; with none of them, it says when it is next due.
  */
 export function describeBillAdded(
 	r: BillAddedText,
@@ -158,29 +181,68 @@ export function describeBillAdded(
 	draft: { date: string; nextDate: string } | null = null
 ): string {
 	const day = (d: string) => dayLabelFor(d, today);
+	const dueDay = (d: string) => (d === today ? 'today' : day(d));
 	const added = `${r.name} added.`;
+	const overBy = (p: { leftMinor: number }) => formatMoney(-p.leftMinor);
+
+	const facts: { date: string; lead: string; also: string }[] = [];
+	for (const p of r.plans) {
+		const over = p.leftMinor < 0;
+		facts.push({
+			date: p.dueDate,
+			lead:
+				`Due ${day(p.dueDate)}, so it's in your ${day(p.date)} plan.` +
+				(over ? ` That plan is now ${overBy(p)} over.` : ''),
+			also: over
+				? `It's also in your ${day(p.date)} plan, which is now ${overBy(p)} over.`
+				: `It's also in your ${day(p.date)} plan.`
+		});
+	}
+	if (r.checkedOff && r.nextDue) {
+		const where = `inside your ${day(r.checkedOff.date)} plan, which is already checked off. Add it there if you still need to pay it.`;
+		facts.push({
+			date: r.nextDue,
+			lead: `Due ${day(r.nextDue)}, ${where}`,
+			also: `It's also due ${day(r.nextDue)}, ${where}`
+		});
+	}
+	const inDraft = draft ? nextOccurrences(r.schedule, draft.date, draft.nextDate)[0] : undefined;
+	if (inDraft) {
+		facts.push({
+			date: inDraft,
+			lead: `Due ${dueDay(inDraft)}, before your next payday.`,
+			also: `It's also due ${dueDay(inDraft)}, before your next payday.`
+		});
+	}
+	if (r.beforePayday && r.nextDue) {
+		const payday = day(r.beforePayday);
+		facts.push({
+			date: r.nextDue,
+			lead: `Due ${dueDay(r.nextDue)}, before your ${payday} paycheck arrives, so it isn't in any plan.`,
+			also: `It's also due ${dueDay(r.nextDue)}, before your ${payday} paycheck arrives, so that charge isn't in any plan.`
+		});
+	}
+
+	// One sentence per due date (the first said about it wins), earliest first.
+	const seen = new Set<string>();
+	const said = facts
+		.filter((f) => !seen.has(f.date) && !!seen.add(f.date))
+		.sort((a, b) => a.date.localeCompare(b.date));
+	if (said.length) return [added, said[0].lead, ...said.slice(1).map((f) => f.also)].join(' ');
 	if (!r.nextDue) return added;
-	const due = day(r.nextDue);
-	const [first, ...more] = r.plans;
-	if (first) {
-		const over = (p: { leftMinor: number }) => p.leftMinor < 0;
-		return [
-			`${added} Due ${due}, so it's in your ${day(first.date)} plan.`,
-			...(over(first) ? [`That plan is now ${formatMoney(-first.leftMinor)} over.`] : []),
-			...more.map((p) =>
-				over(p)
-					? `It's also in your ${day(p.date)} plan, which is now ${formatMoney(-p.leftMinor)} over.`
-					: `It's also in your ${day(p.date)} plan.`
-			)
-		].join(' ');
-	}
-	if (r.checkedOff) {
-		return `${added} Due ${due}, inside your ${day(r.checkedOff.date)} plan, which is already checked off. Add it there if you still need to pay it.`;
-	}
-	if (draft && draft.date <= r.nextDue && r.nextDue < draft.nextDate) {
-		return `${added} Due ${due}, before your next payday.`;
-	}
-	return `${added} Next due ${due}. You'll see it when you plan that paycheck.`;
+	return `${added} Next due ${day(r.nextDue)}. You'll see it when you plan that paycheck.`;
+}
+
+/**
+ * The "Open that plan" link after a bill is added: only for a checked-off plan the sentence names,
+ * and not when that plan is the one on screen (its own sheet already offers "Add it").
+ */
+export function billAddedLink(
+	r: Pick<BillAddedText, 'checkedOff'>,
+	planOnScreen: string | null = null
+): { href: string; label: string } | null {
+	if (!r.checkedOff || r.checkedOff.paycheckId === planOnScreen) return null;
+	return { href: `/paychecks/${r.checkedOff.paycheckId}`, label: 'Open that plan' };
 }
 
 /** The line after a bill is edited (spec 4.7, amendment A14): which plans followed the change. */

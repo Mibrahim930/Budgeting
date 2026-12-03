@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
+import { addDays } from '../src/lib/month';
 import { admin, loginAsAdmin } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
@@ -14,6 +15,15 @@ async function signIn(page: Page) {
 	await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 	await expect(page).toHaveURL(/\/$/);
 }
+
+/** Answer the next confirm dialog; resolves with the question it asked. */
+const answerDialog = (page: Page, accept: boolean) =>
+	new Promise<string>((resolve) =>
+		page.once('dialog', async (d) => {
+			resolve(d.message());
+			await (accept ? d.accept() : d.dismiss());
+		})
+	);
 
 const billRow = (page: Page, name: string) =>
 	page.getByRole('list', { name: 'Active bills' }).getByRole('listitem').filter({ hasText: name });
@@ -73,20 +83,64 @@ test('bills are added, listed with their next due date, and edited', async ({ pa
 	// Bill rows no longer carry End or Delete; stopping and deleting live on the bill's page.
 	await expect(page.getByRole('list', { name: 'Active bills' }).getByRole('button')).toHaveCount(0);
 
-	// Cancelling a stop or a delete keeps the bill.
-	page.on('dialog', (d) => d.dismiss());
+	// Netflix's first charge is still ahead: there is nothing to stop yet, so only Delete is offered.
 	await billRow(page, 'Netflix').getByRole('link').click();
-	await page.getByRole('button', { name: 'Stop this bill' }).click();
+	await expect(
+		page.getByText("Netflix hasn't charged yet, so there is nothing to stop.")
+	).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Stop this bill' })).toHaveCount(0);
+	// Cancelling a delete keeps the bill.
+	let asked = answerDialog(page, false);
 	await page.getByRole('button', { name: 'Delete bill' }).click();
+	expect(await asked).toBe(
+		"Delete Netflix? Its items will be removed from plans you haven't checked off yet. Past paychecks and items you already checked off keep it."
+	);
 	await page.reload();
 	await expect(page.getByRole('heading', { name: 'Netflix' })).toBeVisible();
 	await expect(page.getByText('This bill has ended')).toHaveCount(0);
-	// Back to the §2.3 price, which part 2's dollar figures rely on.
+	// Back to the §2.3 price, which part 2's dollar figures rely on. On a phone, Save is at the
+	// bottom of a long page; what it did is brought into view.
+	const desktop = page.viewportSize()!;
+	await page.setViewportSize({ width: 390, height: 844 });
 	await page.getByLabel('Amount').fill('15.49');
+	await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
 	await page.getByRole('button', { name: 'Save bill' }).click();
-	await expect(page.getByText('Bill saved')).toBeVisible();
+	await expect(page.getByText('Bill saved')).toBeInViewport();
+	await page.setViewportSize(desktop);
 	await page.getByRole('link', { name: '← Bills' }).click();
 	await expect(billRow(page, 'Netflix')).toContainText('$15.49');
+
+	// A bill that has already charged can be stopped, after a confirm saying past paychecks keep it.
+	await page.getByRole('button', { name: 'Add a bill or subscription' }).click();
+	const nextCharge = page.getByLabel('Next charge');
+	// "Next charge" starts on the server's today.
+	const yesterday = addDays(await nextCharge.inputValue(), -1);
+	await page.getByLabel('Name', { exact: true }).fill('Lunch club');
+	await page.getByLabel('Amount', { exact: true }).fill('20');
+	await nextCharge.fill(yesterday);
+	await page.getByRole('radio', { name: 'Every week' }).check();
+	await page.getByRole('button', { name: 'Add bill' }).click();
+	await expect(page.getByRole('status')).toContainText('Lunch club added');
+	await billRow(page, 'Lunch club').getByRole('link').click();
+	const stopAsks =
+		"Stop Lunch club after today? It will be removed from plans you haven't checked off yet. Past paychecks keep it.";
+	asked = answerDialog(page, false);
+	await page.getByRole('button', { name: 'Stop this bill' }).click();
+	expect(await asked).toBe(stopAsks);
+	await page.reload();
+	await expect(page.getByText('This bill has ended')).toHaveCount(0);
+	asked = answerDialog(page, true);
+	await page.getByRole('button', { name: 'Stop this bill' }).click();
+	expect(await asked).toBe(stopAsks);
+	await expect(page.getByText('Bill stopped. Nothing is due after today.')).toBeVisible();
+	await expect(page.getByText('This bill has ended')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Stop this bill' })).toHaveCount(0);
+	// Deleted again, so nothing later sees it.
+	asked = answerDialog(page, true);
+	await page.getByRole('button', { name: 'Delete bill' }).click();
+	await asked;
+	await expect(page).toHaveURL(/\/bills$/);
+	await expect(page.locator('main')).not.toContainText('Lunch club');
 });
 
 // Part 2 (M5): paycheck plan
@@ -547,6 +601,65 @@ test('with five bills due, the draft collapses them and keeps its button above t
 	await clearOfTabBar(page, picker.getByRole('button', { name: 'Add', exact: true }));
 	await page.goto('/accounts');
 	await expect(accountRow(page, 'Savings')).toHaveCount(1);
+});
+
+// "Add a bill or subscription" opens the bill form inside the bills card, on a draft and on a plan.
+test('a bill is added from the sheet without leaving it, on a draft and on a plan', async ({
+	page
+}) => {
+	await loginAsAdmin(page);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/?plan=2031-03-03&next=2031-03-17');
+	const sheet = page.getByTestId('plan');
+	await expect(sheet).toHaveAttribute('data-paycheck-id', '');
+	await page.getByLabel('Paycheck amount').fill('100');
+
+	// On a phone the open form is brought clear of the tab bar, down to "Add bill".
+	const addBill = page.getByRole('button', { name: 'Add bill', exact: true });
+	await page.getByRole('button', { name: 'Add a bill or subscription' }).click();
+	await clearOfTabBar(page, addBill);
+	await page.getByLabel('Name', { exact: true }).fill('Rent');
+	await page.getByLabel('Amount', { exact: true }).fill('40');
+	await page.getByLabel('Next charge').fill('2031-03-05');
+	await page.getByRole('radio', { name: 'Just once' }).check();
+	await addBill.click();
+
+	// The form closes, the bill is listed and counted, the typed amount stays, nothing is saved.
+	await expect(addBill).toHaveCount(0);
+	const due = page.getByRole('list', { name: 'Bills due' }).getByRole('listitem');
+	await expect(due.filter({ hasText: 'Rent' })).toContainText('Wed, Mar 5, 2031');
+	await expect(
+		page.getByText('Rent added. Due Wed, Mar 5, 2031, before your next payday.')
+	).toBeVisible();
+	await expect(page.getByLabel('Paycheck amount')).toHaveValue('100');
+	await expect(left(page)).toHaveText('$60.00');
+	await expect(sheet).toHaveAttribute('data-paycheck-id', '');
+	await expect(page).toHaveURL(/\/\?plan=2031-03-03&next=2031-03-17$/);
+
+	// The same on the saved plan; the sentence says when the plan is now over.
+	await page.getByRole('button', { name: 'Plan this paycheck' }).click();
+	await expect(page).toHaveURL(/\/paychecks\/[^/]+$/);
+	await expect(page.getByLabel('Amount for Rent')).toHaveValue('40.00');
+	await page.getByRole('button', { name: 'Add a bill or subscription' }).click();
+	await clearOfTabBar(page, addBill);
+	await page.getByLabel('Name', { exact: true }).fill('Gym');
+	await page.getByLabel('Amount', { exact: true }).fill('100');
+	await page.getByLabel('Next charge').fill('2031-03-06');
+	await page.getByRole('radio', { name: 'Just once' }).check();
+	await addBill.click();
+	const sentence = page.getByText(
+		"Gym added. Due Thu, Mar 6, 2031, so it's in your Mon, Mar 3, 2031 plan. That plan is now $40.00 over."
+	);
+	await expect(sentence).toBeVisible();
+	await expect(page.getByLabel('Amount for Gym')).toHaveValue('100.00');
+	await expect(left(page)).toHaveText('-$40.00');
+	// Once something else is saved on the sheet, the sentence no longer holds and goes.
+	await page.getByLabel('Amount for Gym').fill('50');
+	await page.getByLabel('Amount for Gym').press('Tab');
+	await expect(left(page)).toHaveText('$10.00');
+	await expect(sentence).toHaveCount(0);
+	await page.reload();
+	await expect(page.getByLabel('Amount for Gym')).toHaveValue('50.00');
 });
 
 // Part 4 (M7): a bank-imported payment is linked to the plan instead of entered twice

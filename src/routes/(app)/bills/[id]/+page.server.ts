@@ -1,8 +1,9 @@
 import { today } from '$lib/month';
 import { getDb } from '$lib/server/db/client';
+import { stopBill } from '$lib/server/bill-actions';
 import { parseBillForm } from '$lib/server/forms';
 import { handleValidation, loadBillFormOptions, requireUserId } from '$lib/server/page-helpers';
-import { deleteBill, endBill, getBill, listBills, updateBill } from '$lib/server/repo/bills';
+import { deleteBill, getBill, listBills, updateBill } from '$lib/server/repo/bills';
 import { getPaycheckRow } from '$lib/server/repo/paychecks';
 import { error, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
@@ -43,11 +44,11 @@ export const actions: Actions = {
 			};
 		});
 	},
-	/** "Stop this bill": today is its last due date. */
+	/** "Stop this bill": today is its last due date (refused while its first charge is ahead). */
 	end: async ({ locals, params }) => {
 		const userId = requireUserId(locals);
 		return handleValidation(() => {
-			endBill(getDb(), userId, params.id, today());
+			stopBill(getDb(), userId, params.id, today());
 			return { ended: true };
 		});
 	},

@@ -1,8 +1,14 @@
-import { nextOccurrence } from '$lib/planner/occurrences';
+import type { BillAddedText } from '$lib/planner/describe';
+import { nextOccurrence, type BillSchedule } from '$lib/planner/occurrences';
 import type { Db } from './db/client';
 import { parseBillForm, parseQuickBillForm } from './forms';
-import { createBillAndPlan } from './repo/bills';
-import { defaultDepositAccountId, listPaychecks, windowEnd } from './repo/paychecks';
+import { createBillAndPlan, endBill, getBill } from './repo/bills';
+import {
+	defaultDepositAccountId,
+	listPaychecks,
+	suggestNextPaycheck,
+	windowEnd
+} from './repo/paychecks';
 import { ValidationError } from './repo/transactions';
 
 /** Enough paychecks to cover every plan a person could have. */
@@ -20,21 +26,7 @@ export function defaultBillAccountId(db: Db, userId: string): string {
 }
 
 /** What adding a bill did, for the sentence the page shows (spec 4.5). */
-export interface BillAdded {
-	name: string;
-	/**
-	 * The due date the sentence is about: the first one put into a plan, else the next one on or
-	 * after today. Null when the bill has no due date left (a "Just once" in the past).
-	 */
-	nextDue: string | null;
-	/** The plans its due dates went into, earliest first, with what each has left after the add. */
-	plans: { paycheckId: string; date: string; leftMinor: number }[];
-	/**
-	 * A fully checked-off plan whose window holds `nextDue`: nothing is added to it, so the person is
-	 * told to add it there themselves (amendment A12). Null otherwise.
-	 */
-	checkedOff: { paycheckId: string; date: string } | null;
-}
+export type BillAdded = BillAddedText;
 
 /**
  * Add a bill from the quick form (when `repeat` is posted) or the full bill form, paid from the
@@ -44,29 +36,72 @@ export interface BillAdded {
 export function addBillFromForm(db: Db, userId: string, form: FormData, today: string): BillAdded {
 	const input = form.has('repeat') ? parseQuickBillForm(form) : parseBillForm(form);
 	if (!input.accountId) input.accountId = defaultBillAccountId(db, userId);
-	const { added } = createBillAndPlan(db, userId, input, { today });
+	const { id, added } = createBillAndPlan(db, userId, input, { today });
+	const bill = getBill(db, userId, id)!;
+	const schedule: BillSchedule = {
+		frequency: bill.frequency,
+		startDate: bill.startDate,
+		dayOfMonth: bill.dayOfMonth,
+		monthOfYear: bill.monthOfYear,
+		intervalWeeks: bill.intervalWeeks,
+		endedAt: bill.endedAt
+	};
 
-	const ids = [...new Set(added.map((a) => a.paycheckId))];
+	// The first due date each plan took.
+	const firstDue = new Map<string, string>();
+	for (const a of [...added].sort((x, y) => x.dueDate.localeCompare(y.dueDate))) {
+		if (!firstDue.has(a.paycheckId)) firstDue.set(a.paycheckId, a.dueDate);
+	}
 	const all = listPaychecks(db, userId, { limit: ALL_PLANS });
 	const byId = new Map(all.map((p) => [p.id, p]));
-	const plans = ids
-		.map((id) => byId.get(id))
-		.filter((p) => p !== undefined)
-		.sort((a, b) => a.date.localeCompare(b.date))
-		.map((p) => ({ paycheckId: p.id, date: p.date, leftMinor: p.leftMinor }));
+	const plans = [...firstDue]
+		.map(([paycheckId, dueDate]) => ({ p: byId.get(paycheckId), dueDate }))
+		.filter((x) => x.p !== undefined)
+		.map(({ p, dueDate }) => ({
+			paycheckId: p!.id,
+			date: p!.date,
+			leftMinor: p!.leftMinor,
+			dueDate
+		}))
+		.sort((a, b) => a.date.localeCompare(b.date));
 
-	const nextDue = added.map((a) => a.dueDate).sort()[0] ?? nextOccurrence(input, today);
-	const done =
-		plans.length === 0 && nextDue
-			? all
-					.filter((p) => p.status === 'confirmed' && p.date <= nextDue && nextDue < windowEnd(p))
-					.sort((a, b) => b.date.localeCompare(a.date))[0]
-			: undefined;
+	// The next charge from today on, when no plan took it: a checked-off plan whose window holds it
+	// (nothing is added there), or else, when it comes before the next paycheck arrives, that payday.
+	const nextDue = nextOccurrence(schedule, today);
+	const unplanned = nextDue && !added.some((a) => a.dueDate === nextDue) ? nextDue : null;
+	const done = unplanned
+		? all
+				.filter((p) => p.status === 'confirmed' && p.date <= unplanned && unplanned < windowEnd(p))
+				.sort((a, b) => b.date.localeCompare(a.date))[0]
+		: undefined;
+	let beforePayday: string | null = null;
+	if (unplanned && !done) {
+		const offered = suggestNextPaycheck(db, userId, today).date;
+		if (unplanned < offered) {
+			beforePayday = [offered, ...all.map((p) => p.date).filter((d) => d > unplanned)].sort()[0];
+		}
+	}
 
 	return {
-		name: input.name.trim(),
+		id,
+		name: bill.name,
 		nextDue,
 		plans,
-		checkedOff: done ? { paycheckId: done.id, date: done.date } : null
+		checkedOff: done ? { paycheckId: done.id, date: done.date } : null,
+		beforePayday,
+		schedule
 	};
+}
+
+/**
+ * "Stop this bill": today becomes its last due date. A bill that has not charged yet has nothing to
+ * stop, so the person is told to delete it instead.
+ */
+export function stopBill(db: Db, userId: string, id: string, today: string): void {
+	const bill = getBill(db, userId, id);
+	if (!bill) throw new ValidationError('Bill not found');
+	if (today < bill.startDate) {
+		throw new ValidationError(`${bill.name} hasn't charged yet. Delete it instead.`);
+	}
+	endBill(db, userId, id, today, { today });
 }

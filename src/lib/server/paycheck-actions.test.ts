@@ -513,10 +513,20 @@ describe('adding a bill from the sheet', () => {
 			await as({ name: 'Gym', amount: '100', startDate: '2029-12-10', repeat: 'monthly' })
 		).toEqual({
 			billAdded: {
+				id: expect.any(String),
 				name: 'Gym',
 				nextDue: '2029-12-10',
-				plans: [{ paycheckId: plan, date: '2029-12-07', leftMinor: -5000 }],
-				checkedOff: null
+				plans: [{ paycheckId: plan, date: '2029-12-07', leftMinor: -5000, dueDate: '2029-12-10' }],
+				checkedOff: null,
+				beforePayday: null,
+				schedule: {
+					frequency: 'monthly',
+					startDate: '2029-12-10',
+					dayOfMonth: 10,
+					monthOfYear: null,
+					intervalWeeks: null,
+					endedAt: null
+				}
 			}
 		});
 		expect(

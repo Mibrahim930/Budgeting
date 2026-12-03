@@ -128,6 +128,20 @@ describe('planner forms', () => {
 		expect(() => quick('monthly', { amount: 'lots' })).toThrow('Enter an amount');
 	});
 
+	it("refuses a quick bill that stops before its next charge, in the form's own words", () => {
+		const quick = (endedAt: string, repeat = 'monthly') =>
+			parseQuickBillForm(
+				form({ name: 'Gym', amount: '100', startDate: '2030-01-31', repeat, endedAt })
+			);
+		expect(() => quick('2030-01-30')).toThrow("Stops after can't be before the next charge");
+		expect(() => quick('2030-01-30', 'weekly')).toThrow(
+			"Stops after can't be before the next charge"
+		);
+		// Its last charge can be the next one; "Just once" has no "Stops after".
+		expect(quick('2030-01-31')).toMatchObject({ endedAt: '2030-01-31' });
+		expect(quick('2030-01-30', 'once')).toMatchObject({ endedAt: null });
+	});
+
 	it('parses a paycheck with its bill checkboxes', () => {
 		const { input, billOccurrences } = parsePaycheckForm(
 			form({

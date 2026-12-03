@@ -60,4 +60,36 @@ test('a charge added on the calendar lands in the open plan', async ({ page }) =
 		.filter({ has: page.getByRole('checkbox', { name: 'Gym', exact: true }) });
 	await expect(line).toBeVisible();
 	await expect(page.getByTestId('left-to-allocate')).toHaveText('$1,634.51');
+
+	// An item of the plan with a day shows on that day with "In your plan".
+	await page.goto(planHref!);
+	const picker = page.getByRole('region', { name: 'Add to plan' });
+	await picker.getByLabel("What's it for?").fill('Flowers');
+	await picker.getByLabel('How much?').fill('20');
+	await picker.getByRole('button', { name: 'Fri 4', exact: true }).click();
+	await picker.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(page.getByRole('listitem').filter({ hasText: 'Flowers' })).toContainText(
+		'by Fri, Jan 4'
+	);
+	await page.goto('/calendar?month=2030-01&day=2030-01-04');
+	const flowers = agenda.getByRole('listitem').filter({ hasText: 'Flowers' });
+	await expect(flowers).toContainText('Flowers · $20.00');
+	await expect(flowers.getByRole('link', { name: 'In your plan' })).toHaveAttribute(
+		'href',
+		planHref!
+	);
+
+	// A bill that joins no plan is still named in a line after the form.
+	await page.getByTestId('day-2030-01-25').click();
+	await expect(page).toHaveURL(/day=2030-01-25/);
+	await agenda.getByRole('button', { name: 'Add a bill on this day' }).click();
+	await agenda.getByLabel('Name', { exact: true }).fill('Haircut');
+	await agenda.getByLabel('Amount', { exact: true }).fill('30');
+	await agenda.getByRole('radio', { name: 'Just once' }).check();
+	await agenda.getByRole('button', { name: 'Add bill' }).click();
+	await expect(page).toHaveURL(/day=2030-01-25&added=none&bill=/);
+	await expect(page.getByRole('status')).toHaveText("Haircut added. It isn't in a plan yet.");
+	await expect(agenda.getByRole('listitem').filter({ hasText: 'Haircut' })).toContainText(
+		'Not in a plan'
+	);
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { addDays } from '$lib/month';
 import {
+	billAddedLink,
 	dateLabel,
 	dayChoices,
 	dayLabel,
@@ -235,13 +236,36 @@ describe('dayChoices', () => {
 
 describe('describeBillAdded', () => {
 	const today = '2026-12-03';
+	const monthly = (startDate: string) => ({
+		frequency: 'monthly' as const,
+		startDate,
+		dayOfMonth: Number(startDate.slice(8)),
+		monthOfYear: null,
+		intervalWeeks: null,
+		endedAt: null
+	});
+	const weekly = (startDate: string) => ({
+		...monthly(startDate),
+		frequency: 'every_n_weeks' as const,
+		dayOfMonth: null,
+		intervalWeeks: 1
+	});
 	const gym: BillAddedText = {
+		id: 'b1',
 		name: 'Gym membership',
 		nextDue: '2026-12-07',
 		plans: [],
-		checkedOff: null
+		checkedOff: null,
+		beforePayday: null,
+		schedule: monthly('2026-12-07')
 	};
-	const plan = (date: string, leftMinor: number) => ({ paycheckId: `p-${date}`, date, leftMinor });
+	const plan = (date: string, leftMinor: number, dueDate = '2026-12-07') => ({
+		paycheckId: `p-${date}`,
+		date,
+		leftMinor,
+		dueDate
+	});
+	const draft = { date: '2026-12-04', nextDate: '2026-12-11' };
 
 	it('says which plan it joined, and when that plan is now over (spec 4.5)', () => {
 		expect(describeBillAdded({ ...gym, plans: [plan('2026-12-04', 30000)] }, today)).toBe(
@@ -249,7 +273,13 @@ describe('describeBillAdded', () => {
 		);
 		expect(
 			describeBillAdded(
-				{ ...gym, name: 'Netflix', nextDue: '2026-12-08', plans: [plan('2026-12-04', -1500)] },
+				{
+					...gym,
+					name: 'Netflix',
+					nextDue: '2026-12-08',
+					plans: [plan('2026-12-04', -1500, '2026-12-08')],
+					schedule: monthly('2026-12-08')
+				},
 				today
 			)
 		).toBe(
@@ -257,7 +287,11 @@ describe('describeBillAdded', () => {
 		);
 		expect(
 			describeBillAdded(
-				{ ...gym, plans: [plan('2026-12-04', 100), plan('2026-12-11', -500)] },
+				{
+					...gym,
+					schedule: weekly('2026-12-07'),
+					plans: [plan('2026-12-04', 100), plan('2026-12-11', -500, '2026-12-14')]
+				},
 				today
 			)
 		).toBe(
@@ -266,23 +300,34 @@ describe('describeBillAdded', () => {
 	});
 
 	it('says it is due before the next payday on a draft that covers it', () => {
-		const draft = { date: '2026-12-04', nextDate: '2026-12-11' };
 		expect(describeBillAdded(gym, today, draft)).toBe(
 			'Gym membership added. Due Mon, Dec 7, before your next payday.'
 		);
 		// Due on the next payday: that belongs to the next paycheck.
-		expect(describeBillAdded({ ...gym, nextDue: '2026-12-11' }, today, draft)).toBe(
+		expect(
+			describeBillAdded(
+				{ ...gym, nextDue: '2026-12-11', schedule: monthly('2026-12-11') },
+				today,
+				draft
+			)
+		).toBe(
 			"Gym membership added. Next due Fri, Dec 11. You'll see it when you plan that paycheck."
 		);
 	});
 
 	it('otherwise says when it is next due, with the year when it is not this year', () => {
-		expect(describeBillAdded({ ...gym, name: 'Car insurance', nextDue: '2026-12-15' }, today)).toBe(
-			"Car insurance added. Next due Tue, Dec 15. You'll see it when you plan that paycheck."
-		);
-		expect(describeBillAdded({ ...gym, name: 'Rent', nextDue: '2030-01-01' }, today)).toBe(
-			"Rent added. Next due Tue, Jan 1, 2030. You'll see it when you plan that paycheck."
-		);
+		expect(
+			describeBillAdded(
+				{ ...gym, name: 'Car insurance', nextDue: '2026-12-15', schedule: monthly('2026-12-15') },
+				today
+			)
+		).toBe("Car insurance added. Next due Tue, Dec 15. You'll see it when you plan that paycheck.");
+		expect(
+			describeBillAdded(
+				{ ...gym, name: 'Rent', nextDue: '2030-01-01', schedule: monthly('2030-01-01') },
+				today
+			)
+		).toBe("Rent added. Next due Tue, Jan 1, 2030. You'll see it when you plan that paycheck.");
 		expect(describeBillAdded({ ...gym, nextDue: null }, today)).toBe('Gym membership added.');
 	});
 
@@ -295,6 +340,92 @@ describe('describeBillAdded', () => {
 		).toBe(
 			'Gym membership added. Due Mon, Dec 7, inside your Fri, Dec 4 plan, which is already checked off. Add it there if you still need to pay it.'
 		);
+	});
+
+	// The three cases the first wording got wrong, and a checked-off plan hidden behind another plan.
+	it.each([
+		{
+			case: 'due before the payday on screen arrives (the "Next charge" default, today)',
+			r: {
+				...gym,
+				name: 'Spotify',
+				nextDue: today,
+				beforePayday: '2026-12-04',
+				schedule: monthly(today)
+			},
+			draft,
+			text: "Spotify added. Due today, before your Fri, Dec 4 paycheck arrives, so it isn't in any plan."
+		},
+		{
+			case: 'the same on the bills page, with no paycheck on screen',
+			r: {
+				...gym,
+				name: 'Phone',
+				nextDue: '2026-12-03',
+				beforePayday: '2026-12-11',
+				schedule: monthly('2026-12-03')
+			},
+			draft: null,
+			text: "Phone added. Due today, before your Fri, Dec 11 paycheck arrives, so it isn't in any plan."
+		},
+		{
+			case: 'a late draft (Sun Dec 13, paid Fri Dec 11) holding a due date already past',
+			today: '2026-12-13',
+			r: { ...gym, nextDue: '2027-01-12', schedule: monthly('2026-12-12') },
+			draft: { date: '2026-12-11', nextDate: '2026-12-18' },
+			text: 'Gym membership added. Due Sat, Dec 12, before your next payday.'
+		},
+		{
+			case: 'the draft on screen comes first, a plan ahead of it took a later date',
+			r: {
+				...gym,
+				schedule: weekly('2026-12-07'),
+				plans: [plan('2026-12-11', 50000, '2026-12-14')]
+			},
+			draft,
+			text: "Gym membership added. Due Mon, Dec 7, before your next payday. It's also in your Fri, Dec 11 plan."
+		},
+		{
+			case: 'a checked-off plan holds the next charge and another plan took a later one',
+			r: {
+				...gym,
+				schedule: weekly('2026-12-07'),
+				plans: [plan('2026-12-11', 50000, '2026-12-14')],
+				checkedOff: { paycheckId: 'p-done', date: '2026-12-04' }
+			},
+			draft: null,
+			text: "Gym membership added. Due Mon, Dec 7, inside your Fri, Dec 4 plan, which is already checked off. Add it there if you still need to pay it. It's also in your Fri, Dec 11 plan."
+		},
+		{
+			case: 'due today before the payday, and again inside the draft',
+			r: {
+				...gym,
+				name: 'Lunch club',
+				nextDue: today,
+				beforePayday: '2026-12-04',
+				schedule: weekly(today)
+			},
+			draft,
+			text: "Lunch club added. Due today, before your Fri, Dec 4 paycheck arrives, so it isn't in any plan. It's also due Thu, Dec 10, before your next payday."
+		}
+	])('$case', ({ r, draft: shown, text, today: t }) => {
+		expect(describeBillAdded(r, t ?? today, shown)).toBe(text);
+	});
+});
+
+describe('billAddedLink', () => {
+	const checkedOff = { paycheckId: 'p1', date: '2026-12-04' };
+	it('links a checked-off plan, unless it is the plan on screen', () => {
+		expect(billAddedLink({ checkedOff })).toEqual({
+			href: '/paychecks/p1',
+			label: 'Open that plan'
+		});
+		expect(billAddedLink({ checkedOff }, 'p2')).toEqual({
+			href: '/paychecks/p1',
+			label: 'Open that plan'
+		});
+		expect(billAddedLink({ checkedOff }, 'p1')).toBeNull();
+		expect(billAddedLink({ checkedOff: null })).toBeNull();
 	});
 });
 

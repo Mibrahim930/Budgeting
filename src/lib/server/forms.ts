@@ -109,6 +109,11 @@ export function parseQuickBillForm(f: FormData): BillInput {
 				: repeat === 'yearly'
 					? { frequency: 'yearly', monthOfYear: m, dayOfMonth: d }
 					: { frequency: 'once' };
+	const endedAt = repeat === 'once' ? null : str(f, 'endedAt') || null;
+	// Said in the quick form's own words ("Next charge", "Stops after"); billValues checks the rest.
+	if (endedAt && isDate(endedAt) && endedAt < startDate) {
+		throw new ValidationError("Stops after can't be before the next charge");
+	}
 	return {
 		name: str(f, 'name'),
 		amountMinor: amount(str(f, 'amount')),
@@ -117,7 +122,7 @@ export function parseQuickBillForm(f: FormData): BillInput {
 		intervalWeeks: null,
 		...schedule,
 		startDate,
-		endedAt: repeat === 'once' ? null : str(f, 'endedAt') || null,
+		endedAt,
 		accountId: str(f, 'accountId'),
 		categoryId: str(f, 'categoryId') || null,
 		payToAccountId: str(f, 'payToAccountId') || null

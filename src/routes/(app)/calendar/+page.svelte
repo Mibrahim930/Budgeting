@@ -85,6 +85,10 @@
 		Added to your {dayLabelFor(data.addedTo, data.today)} plan.
 		<a href="/paychecks/{data.addedId}" class="font-extrabold underline">See plan</a>
 	</p>
+{:else if data.addedBill}
+	<p class="mb-4 rounded-card bg-tonal px-4 py-3 text-sm font-semibold text-ink" role="status">
+		{data.addedBill} added. It isn't in a plan yet.
+	</p>
 {/if}
 
 <div class="grid items-start gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">

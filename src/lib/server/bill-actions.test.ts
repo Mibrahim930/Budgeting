@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { addBillFromForm, defaultBillAccountId } from './bill-actions';
+import { addBillFromForm, defaultBillAccountId, stopBill } from './bill-actions';
 import type { Db } from './db/client';
 import { createAccount, setAccountArchived } from './repo/accounts';
 import { billsDueBetween, getBill, listBills } from './repo/bills';
@@ -92,11 +92,22 @@ describe('addBillFromForm', () => {
 
 		const r = addBillFromForm(db, owner, quick('Netflix', '15', '2026-12-08'), TODAY);
 		expect(r).toEqual({
+			id: expect.any(String),
 			name: 'Netflix',
 			nextDue: '2026-12-08',
-			plans: [{ paycheckId: plan, date: '2026-12-04', leftMinor: -1500 }],
-			checkedOff: null
+			plans: [{ paycheckId: plan, date: '2026-12-04', leftMinor: -1500, dueDate: '2026-12-08' }],
+			checkedOff: null,
+			beforePayday: null,
+			schedule: {
+				frequency: 'monthly',
+				startDate: '2026-12-08',
+				dayOfMonth: 8,
+				monthOfYear: null,
+				intervalWeeks: null,
+				endedAt: null
+			}
 		});
+		expect(getBill(db, owner, r.id)).toMatchObject({ name: 'Netflix' });
 		expect(
 			getPaycheck(db, owner, plan)!.lines.map((l) => [l.kind, l.label, l.dueDate, l.amountMinor])
 		).toEqual([
@@ -121,8 +132,8 @@ describe('addBillFromForm', () => {
 		const r = addBillFromForm(db, owner, quick('Lunch club', '20', '2026-12-05', 'weekly'), TODAY);
 		expect(r.nextDue).toBe('2026-12-05');
 		expect(r.plans).toEqual([
-			{ paycheckId: a, date: '2026-12-04', leftMinor: 98000 },
-			{ paycheckId: b, date: '2026-12-11', leftMinor: 98000 }
+			{ paycheckId: a, date: '2026-12-04', leftMinor: 98000, dueDate: '2026-12-05' },
+			{ paycheckId: b, date: '2026-12-11', leftMinor: 98000, dueDate: '2026-12-12' }
 		]);
 	});
 
@@ -134,11 +145,12 @@ describe('addBillFromForm', () => {
 			accountId: checking
 		});
 		const r = addBillFromForm(db, owner, quick('Car insurance', '80', '2026-12-15'), TODAY);
-		expect(r).toEqual({
+		expect(r).toMatchObject({
 			name: 'Car insurance',
 			nextDue: '2026-12-15',
 			plans: [],
-			checkedOff: null
+			checkedOff: null,
+			beforePayday: null
 		});
 		expect(getPaycheck(db, owner, plan)!.lines).toEqual([]);
 	});
@@ -152,13 +164,86 @@ describe('addBillFromForm', () => {
 		});
 		confirmIncome(db, owner, plan);
 		const r = addBillFromForm(db, owner, quick('Gym', '100', '2026-12-07'), TODAY);
-		expect(r).toEqual({
+		expect(r).toMatchObject({
 			name: 'Gym',
 			nextDue: '2026-12-07',
 			plans: [],
-			checkedOff: { paycheckId: plan, date: '2026-12-04' }
+			checkedOff: { paycheckId: plan, date: '2026-12-04' },
+			beforePayday: null
 		});
 		expect(getPaycheck(db, owner, plan)!.lines).toEqual([]);
+	});
+
+	it('names the checked-off plan even when a later plan took another due date', () => {
+		const done = createPaycheck(db, owner, {
+			date: '2026-12-04',
+			nextDate: '2026-12-11',
+			amountMinor: 100000,
+			accountId: checking
+		});
+		confirmIncome(db, owner, done);
+		const open = createPaycheck(db, owner, {
+			date: '2026-12-11',
+			nextDate: '2026-12-18',
+			amountMinor: 100000,
+			accountId: checking
+		});
+		const r = addBillFromForm(db, owner, quick('Lunch club', '20', '2026-12-07', 'weekly'), TODAY);
+		expect(r).toMatchObject({
+			nextDue: '2026-12-07',
+			plans: [{ paycheckId: open, date: '2026-12-11', leftMinor: 98000, dueDate: '2026-12-14' }],
+			checkedOff: { paycheckId: done, date: '2026-12-04' },
+			beforePayday: null
+		});
+	});
+
+	it('names the payday a charge comes before when no plan will ever hold it', () => {
+		upsertPaySchedule(db, owner, {
+			frequency: 'weekly',
+			amountMinor: 100000,
+			anchorDate: '2026-12-04',
+			depositAccountId: checking
+		});
+		// Due today, the day before the payday the app offers (the "Next charge" default).
+		const spotify = addBillFromForm(db, owner, quick('Spotify', '12', TODAY), TODAY);
+		expect(spotify).toMatchObject({ nextDue: TODAY, plans: [], beforePayday: '2026-12-04' });
+		// Due on that payday: its plan will hold it.
+		const gym = addBillFromForm(db, owner, quick('Gym', '100', '2026-12-04'), TODAY);
+		expect(gym).toMatchObject({ nextDue: '2026-12-04', plans: [], beforePayday: null });
+
+		// With the Dec 4 plan saved, the app offers Dec 11, but a charge today still comes before Dec 4.
+		createPaycheck(db, owner, {
+			date: '2026-12-04',
+			nextDate: '2026-12-11',
+			amountMinor: 100000,
+			accountId: checking
+		});
+		const phone = addBillFromForm(db, owner, quick('Phone', '40', TODAY, 'once'), TODAY);
+		expect(phone).toMatchObject({ nextDue: TODAY, plans: [], beforePayday: '2026-12-04' });
+	});
+
+	it('reports the schedule of a bill whose first charge passed, for a late paycheck on screen', () => {
+		upsertPaySchedule(db, owner, {
+			frequency: 'weekly',
+			amountMinor: 100000,
+			anchorDate: '2026-12-04',
+			depositAccountId: checking
+		});
+		createPaycheck(db, owner, {
+			date: '2026-12-04',
+			nextDate: '2026-12-11',
+			amountMinor: 100000,
+			accountId: checking
+		});
+		// Sun Dec 13: home shows the late Dec 11 draft; Dec 12 is in no plan and already past.
+		const r = addBillFromForm(db, owner, quick('Water', '30', '2026-12-12'), '2026-12-13');
+		expect(r).toMatchObject({
+			nextDue: '2027-01-12',
+			plans: [],
+			checkedOff: null,
+			beforePayday: null,
+			schedule: { frequency: 'monthly', startDate: '2026-12-12', dayOfMonth: 12 }
+		});
 	});
 
 	it('gives each repeat choice the right schedule', () => {
@@ -218,5 +303,24 @@ describe('addBillFromForm', () => {
 			TODAY
 		);
 		expect(r).toMatchObject({ name: 'Water', nextDue: '2026-12-20', plans: [] });
+	});
+});
+
+describe('stopBill', () => {
+	it('refuses a bill that has not charged yet in plain words, and stops one that has', () => {
+		const gym = addBillFromForm(db, owner, quick('Gym membership', '100', '2026-12-07'), TODAY).id;
+		expect(() => stopBill(db, owner, gym, TODAY)).toThrow(
+			"Gym membership hasn't charged yet. Delete it instead."
+		);
+		expect(getBill(db, owner, gym)!.endedAt).toBeNull();
+
+		const spotify = addBillFromForm(db, owner, quick('Spotify', '12', TODAY), TODAY).id;
+		stopBill(db, owner, spotify, TODAY);
+		expect(getBill(db, owner, spotify)!.endedAt).toBe(TODAY);
+		// Once its first charge has come, the stop goes through.
+		stopBill(db, owner, gym, '2026-12-07');
+		expect(getBill(db, owner, gym)!.endedAt).toBe('2026-12-07');
+		// Only the person's own bills.
+		expect(() => stopBill(db, friend, spotify, TODAY)).toThrow('Bill not found');
 	});
 });
