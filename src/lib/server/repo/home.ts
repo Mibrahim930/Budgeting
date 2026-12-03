@@ -143,10 +143,15 @@ export function homeSheet(
 				}
 			];
 		}
-		// Its own window, plus what falls due before it in no plan and nowhere else on home (a bill
-		// after a plan whose "Next payday" was moved earlier, amendment A17).
+		// Its own window, plus what falls due before it outside every plan's window and nowhere else
+		// on home (a bill after a plan whose "Next payday" was moved earlier, amendment A17). A bill
+		// inside another plan's window belongs to that plan, which warns about it itself.
+		const inAPlan = (b: { dueDate: string }) =>
+			plans.some((p) => p.date <= b.dueDate && b.dueDate < p.windowEnd);
 		const open = [
-			...billsDueBeforePayday(db, userId, now, e.date).filter((b) => !shown.has(key(b))),
+			...billsDueBeforePayday(db, userId, now, e.date).filter(
+				(b) => !shown.has(key(b)) && !inAPlan(b)
+			),
 			...billsDueBetween(db, userId, e.date, e.nextDate).filter((b) => !b.plannedLineId)
 		];
 		return [

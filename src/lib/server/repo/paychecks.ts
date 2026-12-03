@@ -341,8 +341,17 @@ function ownedAccount(db: Db, userId: string, id: string | null | undefined): Ac
 
 const isDebtAccount = (a: AccountRow) => a.type === 'credit' || a.type === 'loan';
 
-/** Validate a line against the kind's rules and return the columns to store. */
-function resolveLine(db: Db, userId: string, p: PaycheckRow, input: LineInput) {
+/**
+ * Validate a line against the kind's rules and return the columns to store. `savedDueDate` is the
+ * line's current day, which is kept even when the plan's dates have since moved away from it.
+ */
+function resolveLine(
+	db: Db,
+	userId: string,
+	p: PaycheckRow,
+	input: LineInput,
+	savedDueDate: string | null = null
+) {
 	const label = input.label?.trim() || '';
 	if (input.kind === 'bill') return resolveBillLine(db, userId, input, label);
 
@@ -378,6 +387,9 @@ function resolveLine(db: Db, userId: string, p: PaycheckRow, input: LineInput) {
 	// An optional day the item is needed by ("by Mon, Dec 7").
 	const dueDate = input.dueDate || null;
 	if (dueDate && !isDate(dueDate)) throw new ValidationError('Pick a valid day');
+	if (dueDate && dueDate !== savedDueDate && (dueDate < p.date || dueDate >= windowEnd(p))) {
+		throw new ValidationError('Pick a day between this payday and the next');
+	}
 	return {
 		kind: input.kind,
 		label: label || fallback!,
@@ -460,15 +472,21 @@ export function updateLine(db: Db, userId: string, lineId: string, patch: LinePa
 		const p = requirePaycheck(db, userId, line.paycheckId);
 		const pick = <K extends keyof LinePatch>(k: K, current: LinePatch[K]) =>
 			patch[k] !== undefined ? patch[k] : current;
-		values = resolveLine(db, userId, p, {
-			kind: line.kind,
-			label: pick('label', line.label),
-			amountMinor: pick('amountMinor', line.amountMinor),
-			fromAccountId: pick('fromAccountId', line.fromAccountId),
-			toAccountId: pick('toAccountId', line.toAccountId),
-			categoryId: pick('categoryId', line.categoryId),
-			dueDate: pick('dueDate', line.dueDate)
-		});
+		values = resolveLine(
+			db,
+			userId,
+			p,
+			{
+				kind: line.kind,
+				label: pick('label', line.label),
+				amountMinor: pick('amountMinor', line.amountMinor),
+				fromAccountId: pick('fromAccountId', line.fromAccountId),
+				toAccountId: pick('toAccountId', line.toAccountId),
+				categoryId: pick('categoryId', line.categoryId),
+				dueDate: pick('dueDate', line.dueDate)
+			},
+			line.dueDate
+		);
 	}
 	db.update(paycheckLine)
 		.set(values)

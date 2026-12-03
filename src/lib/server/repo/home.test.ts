@@ -141,6 +141,50 @@ describe('what home shows', () => {
 		).toEqual(['Phone']);
 	});
 
+	it("does not count on the next-payday row a bill inside another plan's window", () => {
+		weekly();
+		// Phone, due Mon Dec 14, was skipped in the Dec 11 plan: that plan warns about it itself.
+		createBill(db, owner, {
+			name: 'Phone',
+			amountMinor: 4000,
+			frequency: 'once',
+			startDate: '2026-12-14',
+			accountId: checking
+		});
+		const dec4 = plan('2026-12-04', '2026-12-11', true);
+		const dec11 = plan('2026-12-11', '2026-12-18');
+		const s = sheet('2026-12-05');
+		expect(s.lead).toMatchObject({ kind: 'plan', paycheck: { id: dec4 } });
+		expect(s.others).toEqual([
+			expect.objectContaining({ kind: 'plan', id: dec11, dueBeforePayday: [] }),
+			expect.objectContaining({
+				kind: 'draft',
+				date: '2026-12-18',
+				billCount: 0,
+				billTotalMinor: 0
+			})
+		]);
+	});
+
+	it("a ?plan= draft's next-payday row skips a bill inside a plan's window too", () => {
+		weekly();
+		createBill(db, owner, {
+			name: 'Phone',
+			amountMinor: 4000,
+			frequency: 'once',
+			startDate: '2026-12-14',
+			accountId: checking
+		});
+		const dec11 = plan('2026-12-11', '2026-12-18');
+		// Asked for Dec 4: the rows are the Dec 11 plan and the Dec 18 payday.
+		const asked = sheet('2026-12-05', { plan: '2026-12-04' });
+		expect(asked.lead).toMatchObject({ kind: 'draft', offered: false });
+		expect(asked.others).toEqual([
+			expect.objectContaining({ kind: 'plan', id: dec11 }),
+			expect.objectContaining({ kind: 'draft', date: '2026-12-18', billCount: 0 })
+		]);
+	});
+
 	it('?plan= opens a plan dated that day, and marks a payday already past as not planned', () => {
 		weekly();
 		const dec4 = plan('2026-12-04', '2026-12-11', true);

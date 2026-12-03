@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Request } from '@playwright/test';
 import { admin, loginAsAdmin } from './helpers';
 
 test.describe.configure({ mode: 'serial' });
@@ -108,6 +108,21 @@ const checkOff = (page: Page) => page.getByRole('button', { name: /^Check off \d
 const accountRow = (page: Page, account: string) =>
 	page.getByRole('listitem').filter({ hasText: account });
 
+/**
+ * On a phone, `target` sits between the pinned summary bar and the tab bar as the page is now,
+ * measured without scrolling to it (a person taps what they see; Playwright would scroll first).
+ */
+async function clearOfTabBar(page: Page, target: Locator) {
+	await expect(async () => {
+		const box = await target.boundingBox();
+		const tabBar = await page.getByRole('navigation', { name: 'Main' }).boundingBox();
+		const pinned = await page.getByTestId('summary-bar').boundingBox();
+		expect(box && tabBar && pinned).toBeTruthy();
+		expect(box!.y).toBeGreaterThanOrEqual(pinned!.y + pinned!.height);
+		expect(box!.y + box!.height).toBeLessThanOrEqual(tabBar!.y);
+	}).toPass({ timeout: 5000 });
+}
+
 async function expectBalances(page: Page, balances: Record<string, string>) {
 	await page.goto('/accounts');
 	for (const [name, amount] of Object.entries(balances)) {
@@ -126,11 +141,17 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	await expect(due.filter({ hasText: 'Netflix' })).toContainText('$15.49');
 	await expect(due.filter({ hasText: 'Rent' })).toHaveCount(0);
 	await expect(left(page)).toHaveText('$1,984.51');
+	// On a phone, the add row is in view right after "Plan this paycheck" (one bill due).
+	const desktop = page.viewportSize()!;
+	await page.setViewportSize({ width: 390, height: 844 });
 	await page.getByRole('button', { name: 'Plan this paycheck' }).click();
 
 	await expect(page).toHaveURL(/\/$/);
 	await expect(page.getByTestId('plan')).not.toHaveAttribute('data-paycheck-id', '');
 	paycheckId = (await page.getByTestId('plan').getAttribute('data-paycheck-id'))!;
+	await clearOfTabBar(page, picker(page).getByLabel("What's it for?"));
+	await clearOfTabBar(page, picker(page).getByLabel('How much?'));
+	await page.setViewportSize(desktop);
 	await expect(left(page)).toHaveText('$1,984.51');
 	// In Plan mode a planned bill is a row of the bills card with its own amount field.
 	await expect(due.filter({ hasText: 'Netflix' })).toContainText('Wed, Jan 9');
@@ -205,14 +226,32 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	);
 	await page.goto('/');
 
-	// Savings: the account's chip, added at $90, then corrected to $100 in its row.
+	// "Skip this time" takes the bill out of this plan; the warning with "Add it" is what remains.
+	await page.getByRole('button', { name: 'Netflix', exact: true }).click();
+	await page.getByRole('button', { name: 'Skip this time' }).click();
+	await expect(due.filter({ hasText: 'Netflix' })).toContainText(
+		"Netflix, $15.49, is due Wed, Jan 9, 2030 and isn't in this plan."
+	);
+	await expect(left(page)).toHaveText('$2,000.00');
+	// A double tap on "Add it" adds it once and reports nothing wrong.
+	await page.getByRole('button', { name: 'Add Netflix to plan' }).dblclick();
+	await expect(page.getByLabel('Amount for Netflix')).toHaveValue('15.49');
+	await expect(left(page)).toHaveText('$1,984.51');
+	await expect(page.getByRole('alert')).toHaveCount(0);
+
+	// Savings: the account's chip, added at $90, then corrected to $100 in its row. The pinned
+	// figure and the hint count the amount while it is typed, before "Add".
 	await picker(page).getByRole('button', { name: 'Emergency', exact: true }).click();
 	await picker(page).getByLabel('How much?').fill('90');
+	await expect(left(page)).toHaveText('$1,894.51');
+	await expect(picker(page).getByText('$1,894.51 left after this')).toBeVisible();
 	await picker(page).getByRole('button', { name: 'Add', exact: true }).click();
 	await expect(left(page)).toHaveText('$1,894.51');
 	await expect(page.getByText('to Emergency')).toBeVisible();
-	await page.getByLabel('Amount for Emergency').fill('100');
-	await page.getByLabel('Amount for Emergency').press('Tab');
+	const emergency = page.getByLabel('Amount for Emergency');
+	await emergency.fill('100');
+	await expect(left(page)).toHaveText('$1,884.51');
+	await emergency.press('Tab');
 	await expect(left(page)).toHaveText('$1,884.51');
 
 	await picker(page).getByRole('button', { name: 'Visa', exact: true }).click();
@@ -221,17 +260,97 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	await expect(left(page)).toHaveText('$1,734.51');
 	await expect(page.getByText('Visa payment')).toBeVisible();
 
-	// A one-off item with a day, then removed.
+	// Moving on from an amount saves it, and what is typed next is kept where it is typed.
+	const visa = page.getByLabel('Amount for Visa');
+	const what = picker(page).getByLabel("What's it for?");
+	await visa.fill('160');
+	await what.click();
+	await what.pressSequentially('Shoes', { delay: 100 });
+	await expect(left(page)).toHaveText('$1,724.51');
+	await expect(what).toHaveValue('Shoes');
+	await expect(what).toBeFocused();
+	await what.fill('');
+	// The same going straight from one row's amount to another's: both are saved.
+	await emergency.fill('110');
+	await visa.click();
+	await visa.selectText();
+	await visa.pressSequentially('150', { delay: 100 });
+	await visa.press('Tab');
+	await expect(left(page)).toHaveText('$1,724.51');
+	await expect(emergency).toHaveValue('110.00');
+	await expect(visa).toHaveValue('150.00');
+	await page.reload();
+	await expect(emergency).toHaveValue('110.00');
+	await expect(visa).toHaveValue('150.00');
+	// Enter saves a row once.
+	const lineSaves: string[] = [];
+	const countSave = (r: Request) => {
+		if (r.method() === 'POST' && r.url().includes('?/updateLine')) lineSaves.push(r.url());
+	};
+	page.on('request', countSave);
+	await emergency.fill('100');
+	const saved1 = page.waitForResponse((r) => r.url().includes('?/updateLine'));
+	await emergency.press('Enter');
+	await saved1;
+	await expect(emergency).toHaveValue('100.00');
+	await expect(left(page)).toHaveText('$1,734.51');
+	page.off('request', countSave);
+	expect(lineSaves).toHaveLength(1);
+
+	// An amount that can't be read is refused under its row and the old value comes back.
+	const emergencyRow = page.getByRole('listitem').filter({ has: emergency });
+	await emergency.fill('abc');
+	await expect(left(page)).toHaveText('$1,734.51');
+	await emergency.press('Tab');
+	await expect(emergencyRow.getByRole('alert')).toHaveText('Enter an amount');
+	await expect(emergency).toHaveValue('100.00');
+
+	// Planning more than the paycheck: the figure turns to "over", and nothing asks to allocate.
+	await picker(page).getByLabel('How much?').fill('2000');
+	await expect(left(page)).toHaveText('-$265.49');
+	await expect(page.getByTestId('summary-bar')).toContainText('over');
+	await expect(page.getByTestId('leftover')).toContainText('Over by $265.49');
+	await expect(page.getByTestId('leftover')).toContainText(
+		"You've planned $265.49 more than this paycheck. Lower an amount above."
+	);
+	await expect(picker(page).getByText('$265.49 over after this')).toBeVisible();
+	await picker(page).getByLabel('How much?').fill('');
+	await expect(left(page)).toHaveText('$1,734.51');
+
+	// A one-off item with a day, then given no date, then removed.
 	await picker(page).getByLabel("What's it for?").fill('Gift');
 	await picker(page).getByLabel('How much?').fill('50');
+	// "Later…" offers the rest of the paycheck, and its limits hold whatever is typed there.
+	await picker(page).getByRole('button', { name: 'Later…' }).click();
+	const laterDay = picker(page).getByLabel('Day', { exact: true });
+	await laterDay.fill('2030-02-20');
+	await expect(laterDay).toHaveAttribute('min', '2030-01-03');
+	await expect(laterDay).toHaveAttribute('max', '2030-01-16');
 	await picker(page).getByRole('button', { name: 'Mon 7', exact: true }).click();
+	await expect(laterDay).toHaveCount(0);
 	await picker(page).getByRole('button', { name: 'Add', exact: true }).click();
-	await expect(page.getByRole('listitem').filter({ hasText: 'Gift' })).toContainText(
-		'by Mon, Jan 7'
-	);
+	const gift = page.getByRole('listitem').filter({ hasText: 'Gift' });
+	await expect(gift).toContainText('by Mon, Jan 7');
 	await expect(left(page)).toHaveText('$1,684.51');
+	// The refused amount's message went with the next save.
+	await expect(emergencyRow.getByRole('alert')).toHaveCount(0);
+	await gift.getByRole('button', { name: 'Gift', exact: true }).click();
+	await gift.getByRole('button', { name: 'No date', exact: true }).click();
+	await gift.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(gift).not.toContainText('by Mon');
+	await expect(gift.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
 	await page.getByRole('button', { name: 'Remove Gift' }).click();
 	await expect(left(page)).toHaveText('$1,734.51');
+
+	// A save that never reaches the server says so under the row and keeps the sheet.
+	const dropped = (url: URL) => url.search === '?/updateLine';
+	await page.route(dropped, (route) => route.abort());
+	await emergency.fill('120');
+	await emergency.press('Tab');
+	await expect(emergencyRow.getByRole('alert')).toContainText('Could not save');
+	await expect(emergency).toHaveValue('100.00');
+	await expect(left(page)).toHaveText('$1,734.51');
+	await page.unroute(dropped);
 
 	// What is not planned is simply left to spend.
 	await expect(page.getByText('Left to spend', { exact: true })).toBeVisible();
@@ -242,8 +361,12 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	await expect(projectedAfter(page, 'Visa')).toHaveText('-$150.00');
 	await expect(projectedAfter(page, 'Main checking')).toHaveText('$2,734.51');
 
+	// An amount typed in "How much?" but not added stops counting in Check off mode.
+	await picker(page).getByLabel('How much?').fill('500');
+	await expect(left(page)).toHaveText('$1,234.51');
 	// Ticking "Paycheck received" records the income.
 	await checkOff(page);
+	await expect(left(page)).toHaveText('$1,734.51');
 	await page.getByRole('checkbox', { name: 'Paycheck received', exact: true }).check();
 	await expect(
 		page.getByRole('checkbox', { name: 'Paycheck received', exact: true })
@@ -262,6 +385,15 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 			await expect(page.getByRole('status')).toContainText(
 				'Moved $100.00 from Main checking to Emergency'
 			);
+			// Undo takes the tick and the transfer back; ticked again for what follows.
+			await page.getByRole('status').getByRole('button', { name: 'Undo' }).click();
+			await expect(box).not.toBeChecked();
+			await expect(page.getByRole('status')).toHaveCount(0);
+			await expectBalances(page, { Emergency: '$250.00' });
+			await page.goto(`/paychecks/${paycheckId}`);
+			await checkOff(page);
+			await box.check();
+			await expect(box).toBeChecked();
 		}
 	}
 	// Projections don't move once the money has really moved.
@@ -386,9 +518,34 @@ test('with five bills due, the draft collapses them and keeps its button above t
 	await page.goto(`/?plan=${day(4)}&next=${day(10)}`);
 	await page.getByRole('button', { name: 'Plan this paycheck' }).click();
 	await expect(page).toHaveURL(/\/paychecks\/[^/]+$/);
+	// Two bills are due in it (Internet, Gym): the add row is still in view, and with the "Savings"
+	// chip chosen and an amount typed, so is "Add".
+	await expect(page.getByRole('textbox', { name: /^Amount for / })).toHaveCount(2);
+	const picker = page.getByRole('region', { name: 'Add to plan' });
+	await clearOfTabBar(page, picker.getByLabel("What's it for?"));
+	await clearOfTabBar(page, picker.getByLabel('How much?'));
+	// The admin has no savings account: the chip makes one, named Savings, without leaving.
+	await picker.getByRole('button', { name: 'Savings', exact: true }).click();
+	await expect(picker.getByLabel('How much?')).toBeFocused();
+	await picker.getByLabel('How much?').pressSequentially('500');
+	await clearOfTabBar(page, picker.getByRole('button', { name: 'Add', exact: true }));
+	await picker.getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(page.getByText('to Savings')).toBeVisible();
+	await expect(picker.getByLabel("What's it for?")).toBeFocused();
 	await page.goto('/');
 	await expect(due).toHaveCount(3);
 	await expect(page.getByRole('button', { name: 'and 2 more in another plan' })).toBeVisible();
+
+	// With five rows in the bills card (three in this plan, two in the other), the same holds.
+	await page.getByRole('button', { name: 'Plan this paycheck' }).click();
+	await expect(page.getByRole('textbox', { name: /^Amount for / })).toHaveCount(3);
+	await clearOfTabBar(page, picker.getByLabel("What's it for?"));
+	await clearOfTabBar(page, picker.getByLabel('How much?'));
+	await picker.getByRole('button', { name: 'Savings', exact: true }).click();
+	await picker.getByLabel('How much?').pressSequentially('25');
+	await clearOfTabBar(page, picker.getByRole('button', { name: 'Add', exact: true }));
+	await page.goto('/accounts');
+	await expect(accountRow(page, 'Savings')).toHaveCount(1);
 });
 
 // Part 4 (M7): a bank-imported payment is linked to the plan instead of entered twice

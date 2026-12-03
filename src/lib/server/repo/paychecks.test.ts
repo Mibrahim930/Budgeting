@@ -1215,6 +1215,25 @@ describe('dated items', () => {
 		).toBeNull();
 	});
 
+	it('a new day must fall within the paycheck; a saved one outside it is kept', () => {
+		// The plan covers Jan 3 to Jan 16.
+		const add = (dueDate: string) =>
+			addLine(db, alice, p, { kind: 'spending', amountMinor: 100, label: 'x', dueDate });
+		expect(() => add('2030-01-02')).toThrow('Pick a day between this payday and the next');
+		expect(() => add('2030-01-17')).toThrow('Pick a day between this payday and the next');
+		expect(getLine(db, alice, add('2030-01-03'))?.dueDate).toBe('2030-01-03');
+		const gift = add('2030-01-16');
+		// The plan's next payday moves earlier: the gift keeps its day through other edits.
+		updatePaycheck(db, alice, p, { nextDate: '2030-01-10' });
+		updateLine(db, alice, gift, { amountMinor: 200, dueDate: '2030-01-16' });
+		expect(getLine(db, alice, gift)).toMatchObject({ amountMinor: 200, dueDate: '2030-01-16' });
+		expect(() => updateLine(db, alice, gift, { dueDate: '2030-01-15' })).toThrow(
+			'Pick a day between this payday and the next'
+		);
+		updateLine(db, alice, gift, { dueDate: '2030-01-09' });
+		expect(getLine(db, alice, gift)?.dueDate).toBe('2030-01-09');
+	});
+
 	it('a bill item’s due date stays the bill’s', () => {
 		const netflix = getPaycheck(db, alice, p)!.lines.find((l) => l.kind === 'bill')!.id;
 		updateLine(db, alice, netflix, { amountMinor: 1600, dueDate: '2030-01-12' });

@@ -63,8 +63,11 @@
 	const undoIt: SubmitFunction =
 		() =>
 		async ({ result, update }) => {
-			if (result.type === 'failure') {
-				error = String(result.data?.error ?? 'Could not undo that');
+			if (result.type === 'failure' || result.type === 'error') {
+				error =
+					result.type === 'failure'
+						? String(result.data?.error ?? 'Could not undo that')
+						: 'Could not undo that';
 				return;
 			}
 			await update({ reset: false });

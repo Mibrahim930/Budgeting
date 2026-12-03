@@ -7,11 +7,12 @@
 	import { dayLabelFor, describeSaved, paydayHeadline, planHeadline } from '$lib/planner/describe';
 	import { planSplit } from '$lib/planner/plan-math';
 	import type { LineDetail } from '$lib/server/repo/paychecks';
-	import type { Snippet } from 'svelte';
+	import { tick, untrack, type Snippet } from 'svelte';
 	import AddRow from './AddRow.svelte';
 	import CheckOffList from './CheckOffList.svelte';
 	import DueBills from './DueBills.svelte';
 	import PlanItemRow from './PlanItemRow.svelte';
+	import { notSaved, revealAboveTabBar } from './save-in-place';
 	import SummaryBar from './SummaryBar.svelte';
 	import type { HomeLead, RowDrafts } from './types';
 
@@ -60,11 +61,16 @@
 	const counted = $derived(draft ? draft.billsDue.filter((b) => !b.plannedLineId) : []);
 	const anyDone = $derived(!!plan && (plan.incomeConfirmed || plan.totals.doneCount > 0));
 
-	// What is typed in each item's amount field. The server's values win after every save: any new
-	// data for the plan starts the drafts over.
-	let rowTexts = $derived.by((): Record<string, string> => {
-		void plan?.lines;
-		return {};
+	// What is typed in each item's amount field, by line id. A row drops its own draft once its
+	// save is back, so new data from a save elsewhere never overwrites what is being typed here.
+	let rowTexts = $state<Record<string, string>>({});
+	// Drafts of items that are gone (removed, skipped, another plan) are dropped.
+	$effect.pre(() => {
+		const ids = new Set((plan?.lines ?? []).map((l) => l.id));
+		const drafts = untrack(() => rowTexts);
+		if (Object.keys(drafts).some((id) => !ids.has(id))) {
+			rowTexts = Object.fromEntries(Object.entries(drafts).filter(([id]) => ids.has(id)));
+		}
 	});
 	const rows: RowDrafts = {
 		text: (l) => rowTexts[l.id] ?? centsToInput(l.amountMinor),
@@ -76,7 +82,12 @@
 		},
 		error: (id) => (form?.lineId === id ? (form.error ?? null) : null)
 	};
-	/** "How much?" in "Add to plan": counted as soon as it is typed (spec 4.2 item 6). */
+	// Plan mode, or Check off mode (spec 4.3): always starts on Plan, never switches by itself.
+	let mode = $state<'plan' | 'check'>('plan');
+	/**
+	 * "How much?" in "Add to plan": counted as soon as it is typed (spec 4.2 item 6), in Plan mode
+	 * only (the add row is not there in Check off mode).
+	 */
 	let addText = $state('');
 	/** An unparseable field counts as its last saved value. */
 	const typed = (text: string | undefined, saved: number) =>
@@ -93,7 +104,7 @@
 							amountMinor:
 								l.status === 'done' ? l.amountMinor : typed(rowTexts[l.id], l.amountMinor)
 						})),
-						{ kind: 'spending' as const, amountMinor: typed(addText, 0) }
+						{ kind: 'spending' as const, amountMinor: mode === 'plan' ? typed(addText, 0) : 0 }
 					]
 				: counted.map((b) => ({ kind: 'bill' as const, amountMinor: b.amountMinor }))
 		)
@@ -132,8 +143,6 @@
 		}
 	}
 
-	// Plan mode, or Check off mode (spec 4.3): always starts on Plan, never switches by itself.
-	let mode = $state<'plan' | 'check'>('plan');
 	const doneCount = $derived(plan ? plan.totals.doneCount + (plan.incomeConfirmed ? 1 : 0) : 0);
 	const totalCount = $derived(plan ? plan.lines.length + 1 : 0);
 	/** "Plan this paycheck" refused (an amount that can't be read): shown in the pinned bar. */
@@ -194,7 +203,10 @@
 		paycheckId={plan?.id ?? null}
 		error={startError}
 		oninput={() => (startError = '')}
-		onsaved={() => (amountText = asText(savedAmount))}
+		onsaved={(sent, ok) => {
+			// The server's value back, unless more was typed since that save was sent.
+			if (!ok || amountText === sent) amountText = asText(savedAmount);
+		}}
 	/>
 
 	<div class="grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:items-start">
@@ -219,7 +231,11 @@
 							? 'bg-accent text-white'
 							: 'text-muted hover:text-ink'}"
 						aria-pressed={mode === 'check'}
-						onclick={() => (mode = 'check')}>Check off {doneCount}/{totalCount}</button
+						onclick={() => {
+							mode = 'check';
+							// What was typed but not added is not part of the plan.
+							addText = '';
+						}}>Check off {doneCount}/{totalCount}</button
 					>
 				</div>
 			{/if}
@@ -318,12 +334,19 @@
 						submitting = true;
 						startError = '';
 						return async ({ result, update }) => {
-							submitting = false;
-							if (result.type === 'failure') {
-								startError = String(result.data?.error ?? 'Could not save');
+							const refused = notSaved(result);
+							if (refused || result.type !== 'redirect') {
+								submitting = false;
+								if (refused) startError = refused;
+								else await update({ reset: false });
 								return;
 							}
-							await update({ reset: false });
+							await goto(result.location, { invalidateAll: true });
+							// Adding to the plan comes next: bring "Add to plan" clear of the tab bar (A9).
+							await tick();
+							const add = document.querySelector('[data-testid="add-row"]');
+							const button = add?.querySelector('[data-testid="add-button"]');
+							if (add && button) revealAboveTabBar(add, button);
 						};
 					}}
 				>

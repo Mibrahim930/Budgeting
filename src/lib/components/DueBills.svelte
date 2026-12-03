@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import type { SubmitFunction } from '@sveltejs/kit';
 	import { formatMoney } from '$lib/money';
 	import { dayLabelFor } from '$lib/planner/describe';
 	import type { BillOccurrence } from '$lib/server/repo/bills';
 	import type { LineDetail } from '$lib/server/repo/paychecks';
 	import Money from './Money.svelte';
 	import PlanItemRow from './PlanItemRow.svelte';
+	import { notSaved, refresh } from './save-in-place';
 	import type { GapBill, RowDrafts } from './types';
 
 	let {
@@ -85,6 +87,23 @@
 		amountMinor !== null && setAsideMinor > amountMinor ? setAsideMinor - amountMinor : 0
 	);
 	const amber = $derived(entries.length > 0 || gap.length > 0 || shortBy > 0);
+
+	/** "Add it" on its way, by bill occurrence: a second tap is ignored rather than refused. */
+	let adding = $state<string[]>([]);
+	let addError = $state<{ key: string; message: string } | null>(null);
+	const addIt =
+		(k: string): SubmitFunction =>
+		({ cancel }) => {
+			if (adding.includes(k)) return cancel();
+			adding = [...adding, k];
+			addError = null;
+			return async ({ result }) => {
+				const message = notSaved(result, 'Could not add it');
+				if (message) addError = { key: k, message };
+				else await refresh(result);
+				adding = adding.filter((x) => x !== k);
+			};
+		};
 </script>
 
 <section
@@ -118,24 +137,26 @@
 							{today}
 						/>
 					{:else if b && plan && !b.plannedLineId}
-						<li class="flex items-center gap-3 py-2.5">
-							<p class="min-w-0 grow font-semibold">
-								{b.name}, {formatMoney(b.amountMinor)}, is due {day(b.dueDate)} and isn't in this plan.
-							</p>
-							<form
-								method="POST"
-								action="?/addLine"
-								class="shrink-0"
-								use:enhance={() =>
-									async ({ update }) =>
-										update({ reset: false })}
-							>
-								<input type="hidden" name="paycheckId" value={plan.id} />
-								<input type="hidden" name="kind" value="bill" />
-								<input type="hidden" name="billId" value={b.billId} />
-								<input type="hidden" name="dueDate" value={b.dueDate} />
-								<button class="btn btn-sm" aria-label="Add {b.name} to plan">Add it</button>
-							</form>
+						<li class="py-2.5">
+							<div class="flex items-center gap-3">
+								<p class="min-w-0 grow font-semibold">
+									{b.name}, {formatMoney(b.amountMinor)}, is due {day(b.dueDate)} and isn't in this plan.
+								</p>
+								<form method="POST" action="?/addLine" class="shrink-0" use:enhance={addIt(e.key)}>
+									<input type="hidden" name="paycheckId" value={plan.id} />
+									<input type="hidden" name="kind" value="bill" />
+									<input type="hidden" name="billId" value={b.billId} />
+									<input type="hidden" name="dueDate" value={b.dueDate} />
+									<button
+										class="btn btn-sm"
+										aria-label="Add {b.name} to plan"
+										disabled={adding.includes(e.key)}>Add it</button
+									>
+								</form>
+							</div>
+							{#if addError?.key === e.key}
+								<p class="error mt-2" role="alert">{addError.message}</p>
+							{/if}
 						</li>
 					{:else if b}
 						{@const elsewhere = !!b.plannedPaycheckId && b.plannedPaycheckId !== plan?.id}

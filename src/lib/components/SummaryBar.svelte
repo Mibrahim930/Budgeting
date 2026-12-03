@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import type { SubmitFunction } from '@sveltejs/kit';
 	import { formatMoney } from '$lib/money';
 	import type { PlanSplit } from '$lib/planner/plan-math';
+	import { notSaved, refresh } from './save-in-place';
 
 	let {
 		amountText = $bindable(),
@@ -33,8 +35,11 @@
 		error?: string;
 		/** Called as the amount is typed (a refused amount's message then goes). */
 		oninput?: () => void;
-		/** Called after a save (or a refused one), so the sheet can put the server's value back. */
-		onsaved?: () => void;
+		/**
+		 * Called after a save (`ok`) or a refused one with the amount that was sent, so the sheet can
+		 * put the server's value back.
+		 */
+		onsaved?: (sent: string, ok: boolean) => void;
 	} = $props();
 
 	const uid = $props.id();
@@ -55,6 +60,27 @@
 	const shownError = $derived(saveError || error);
 
 	const submitForm = (e: Event) => (e.currentTarget as HTMLInputElement).form?.requestSubmit();
+
+	/** The amount being saved: Enter submits the form and the change event would submit it again. */
+	let sending: string | null = null;
+	const saveAmount: SubmitFunction = ({ formData, cancel }) => {
+		const sent = String(formData.get('amount') ?? '');
+		if (sending === sent) return cancel();
+		sending = sent;
+		return async ({ result }) => {
+			sending = null;
+			const message = notSaved(result);
+			if (message) {
+				saveError = message;
+				onsaved?.(sent, false);
+				return;
+			}
+			saveError = '';
+			// Not enhance's update(): its focus reset would blur the field the person moved on to.
+			await refresh(result);
+			onsaved?.(sent, true);
+		};
+	};
 </script>
 
 <div
@@ -70,21 +96,7 @@
 				</p>
 				<p class="text-[11px] font-bold text-good">Received</p>
 			{:else if paycheckId}
-				<form
-					method="POST"
-					action="?/updatePaycheck"
-					use:enhance={() =>
-						async ({ result, update }) => {
-							if (result.type === 'failure') {
-								saveError = String(result.data?.error ?? 'Could not save');
-								onsaved?.();
-								return;
-							}
-							saveError = '';
-							await update({ reset: false });
-							onsaved?.();
-						}}
-				>
+				<form method="POST" action="?/updatePaycheck" use:enhance={saveAmount}>
 					<input type="hidden" name="paycheckId" value={paycheckId} />
 					{@render field()}
 				</form>

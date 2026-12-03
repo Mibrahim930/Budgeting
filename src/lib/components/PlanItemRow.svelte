@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
+	import { notSaved, refresh } from './save-in-place';
 	import { dayLabelFor } from '$lib/planner/describe';
 	import type { LineDetail } from '$lib/server/repo/paychecks';
 	import DayChips from './DayChips.svelte';
@@ -40,23 +41,53 @@
 	const freeText = $derived(line.kind === 'spending');
 
 	let open = $state(false);
-	let error = $state('');
-	const shownError = $derived(error || serverError || '');
+	/**
+	 * A refusal's message, kept with the line data it was refused on: the next save anywhere on the
+	 * sheet brings new data, and the message goes with it (the old value is back by then). Raw, so
+	 * `on` stays the very object it is compared with rather than a proxy of it.
+	 */
+	let refused = $state.raw<{ message: string; on: LineDetail } | null>(null);
+	const shownError = $derived(
+		(refused && refused.on === line ? refused.message : '') || serverError || ''
+	);
 	let dueDate = $state('');
+	/** The amount being saved: Enter submits the form and the change event would submit it again. */
+	let sending: string | null = null;
 
-	/** Refused: the message goes under this row and the old amount comes back. */
-	const save =
-		(after?: () => void): SubmitFunction =>
-		() =>
-		async ({ result, update }) => {
-			if (result.type === 'failure') {
-				error = String(result.data?.error ?? 'Could not save');
+	/** The amount field: saved on change. Refused: the message under this row, the old value back. */
+	const saveAmount: SubmitFunction = ({ formData, cancel }) => {
+		const sent = String(formData.get('amount') ?? '');
+		if (sending === sent) return cancel();
+		sending = sent;
+		refused = null;
+		return async ({ result }) => {
+			sending = null;
+			const message = notSaved(result);
+			if (message) {
+				refused = { message, on: line };
 				ondraft(null);
 				return;
 			}
-			error = '';
-			await update({ reset: false });
-			if (result.type === 'success') after?.();
+			await refresh(result);
+			// Only this row's draft goes, and only if nothing more was typed in it meanwhile.
+			if (amountText === sent) ondraft(null);
+		};
+	};
+
+	/** Rename, re-date, remove or skip: refused, the message goes under this row. */
+	const save =
+		(after?: () => void): SubmitFunction =>
+		() => {
+			refused = null;
+			return async ({ result }) => {
+				const message = notSaved(result);
+				if (message) {
+					refused = { message, on: line };
+					return;
+				}
+				await refresh(result);
+				if (result.type === 'success') after?.();
+			};
 		};
 
 	const submitForm = (e: Event) => (e.currentTarget as HTMLInputElement).form?.requestSubmit();
@@ -89,7 +120,7 @@
 				<Money cents={line.amountMinor} />
 			</span>
 		{:else}
-			<form method="POST" action="?/updateLine" use:enhance={save()} class="shrink-0">
+			<form method="POST" action="?/updateLine" use:enhance={saveAmount} class="shrink-0">
 				<input type="hidden" name="id" value={line.id} />
 				<input
 					class="input min-h-9 w-24 py-1 text-right font-extrabold tabular-nums"
@@ -100,7 +131,7 @@
 					aria-invalid={shownError ? 'true' : undefined}
 					value={amountText}
 					oninput={(e) => {
-						error = '';
+						refused = null;
 						ondraft(e.currentTarget.value);
 					}}
 					onchange={submitForm}
