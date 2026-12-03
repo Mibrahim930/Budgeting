@@ -1,0 +1,102 @@
+# Handoff: Budgeting (paycheck planner)
+
+Written 2026-12-03 by the outgoing session for the session taking over. Everything here was true when written; facts that can drift (deployments, branch heads) say how to re-check them. **No secrets are in this file and none should be added.**
+
+## 1. Start here (about a minute)
+
+**What it is.** A small web app that helps one person (the owner) and a few invited friends plan each paycheck: enter the pay amount and date, allocate it to savings, debt payments, bills and spending *before* payday, then tick lines off as money really moves, which records real transactions. Money is stored as integer cents; every user sees only their own data.
+
+**Live site.** https://budgeting-production-e9dd.up.railway.app (Railway, project "Budget"). Sign-up is invite-only; the first account became the admin.
+
+**Repo.** https://github.com/Mibrahim930/Budgeting
+
+| Branch | Role |
+| --- | --- |
+| `main` | Source of truth. Everything is merged here. |
+| `claude/vibrant-galileo-bo0ndu` | The branch **Railway deploys**. CI fast-forwards it to `main` after a green run (see section 4). Do not commit to it by hand. |
+| `claude/calendar`, `claude/calm-ui` | Merged feature branches, safe to ignore or delete. |
+
+At the time of writing `main` and the Railway branch were both at `41dedfd`, and Railway's newest deployment (status SUCCESS) was built from that commit, so the live site matches the code.
+
+**Health checks to run first** (from a clone, after `npm ci`):
+
+```sh
+npm run check && npm run lint && npm test          # 322 unit tests at last count
+PW_CHROMIUM_PATH=/opt/pw-browsers/chromium npx playwright test   # 14 browser tests; never run `playwright install`
+curl -s https://budgeting-production-e9dd.up.railway.app/healthz   # "ok" (see section 6 about network access)
+```
+
+For a local run: `npm run setup` (writes `.env` with generated secrets) then `npm run dev`.
+
+## 2. The owner and how they work
+
+**What they asked for, in their words, roughly:** a budgeting app for themselves and maybe friends; an account holding current financial status (savings, debts, income); a planner to "see where my money will go before my paycheck comes", for example $1,000 paid Friday, $250 in savings, a $300 credit-card balance and a $100 gym membership due the day after. Later: a calendar of recurring charges, and charges "automatically added to a new plan if the date comes before the next paycheck".
+
+**Decisions already made (do not re-litigate):**
+- The monthly envelope budget from the first version was replaced entirely by paycheck planning (it is archived in `docs/archive/`).
+- Plan first, then confirm: lines start as planned; ticking one creates the real transaction (a transfer or an expense); unticking removes it. Unassigned money is "Spending money" (it stays in checking). The paycheck's amount and date are typed in each time; the pay schedule only predicts the next payday.
+- The owner creates each plan themselves; the app does **not** auto-draft paychecks (they declined that).
+- Bills have due dates and cadences; creating, editing or ending a bill adds, moves or removes its planned lines in every plan that is not fully confirmed. Ticked lines are never touched.
+- Ledger, CSV/OFX import, rules, reconciliation, reports and SimpleFIN bank sync exist but the owner chose to start with **manually typed balances and no bank connection**.
+- Visual direction: "Calm, revised" (indigo accent, Plus Jakarta Sans, ring + tab bar), live since PR #3. Design canvas: https://claude.ai/artifact/1wARCbV9WJyVane5RTpnuF (five directions; the chosen one is the bottom row "5b"). It is a separate artifact: read it with the Artifact tool's `read` action; its files are not in this repo.
+
+**Working preferences the owner stated:**
+- **An Opus 5.5 agent should do the implementation; the orchestrating session plans, verifies and ships.** Hand each milestone to an agent (`model: "opus"`) with a precise brief, then verify yourself (run the suite, read the risky code, look at screenshots) before committing.
+- **Push after every task.**
+- Anything that reaches production goes **branch -> PR -> merge once CI is green**. The owner pre-authorized merging on green CI for features they asked for. `main` deploys to the live site, so do not push unreviewed work to it.
+- Short answers, direct links when they ask for a link, and plain step-by-step instructions for anything they must do in a dashboard. They do account sign-ups and dashboard clicks themselves.
+- Never ask them to paste a secret into chat, and never write one into a file, a commit or a PR.
+
+## 3. Architecture map
+
+Stack: SvelteKit 2, Svelte 5 (runes), TypeScript, Tailwind v4 (tokens in `src/app.css`), SQLite through Drizzle ORM and better-sqlite3, Better Auth (email + password, passkeys, invite-only sign-up), Vitest, Playwright.
+
+- `src/lib/server/db/schema.ts` is the data model; migrations live in `src/lib/server/db/migrations/` (`npm run db:generate`; they are applied automatically when the app opens the database).
+- `src/lib/server/repo/` holds all data access. **Every query is scoped by `userId`**: `paychecks.ts` (plans, lines, tick/untick, projected balances), `bills.ts`, `bill-sync.ts` (auto-add of bills into open plans), `calendar.ts`, `plan-matching.ts` (link synced transactions to lines), `reports.ts`, `accounts.ts`, `transactions.ts`, `pay-schedule.ts`, `categories.ts`, `invites.ts`, `backup.ts`.
+- `src/lib/planner/` is pure, browser-safe logic with table-driven tests: `occurrences.ts` (when a bill is due), `payday.ts`, `plan-math.ts` (totals and projections), `describe.ts` (text for cadences).
+- `src/routes/(app)/` is the signed-in app: `/` (the plan), `paychecks/new`, `paychecks/[id]`, `bills`, `calendar`, `reports`, `accounts`, `transactions`, `import`, `rules`, `settings`, `admin/invites` (also the backup download), `welcome` (first-run setup). Components are in `src/lib/components/`.
+- Conventions: dates are `YYYY-MM-DD` strings (helpers in `src/lib/month.ts`, never local-time `Date` parsing); amounts are integer cents (`src/lib/money.ts`); validation errors are `ValidationError` from `repo/transactions.ts`; form parsers are in `src/lib/server/forms.ts`.
+- Tests: Vitest files sit next to the code; `src/lib/server/testing/setup.ts` builds an in-memory database. Playwright specs are in `e2e/` and **share one server and database**, run in a fixed order: project `app` (auth, backup, import, onboarding, planner, pwa) then project `calendar`. A test that adds data can change what a later test sees.
+- Gotchas worth knowing: e2e starts the app with `DISABLE_AUTH_RATE_LIMIT=1` and `DISABLE_SYNC_SCHEDULER=1`; the home page and the plan rely on exact strings (for example `left-to-allocate`, "Every dollar has a job") that tests assert, so restyle with care.
+
+## 4. How deployment really works
+
+- Railway project **Budget** (`2b278ecc-300d-4991-98bb-17252c7e04c9`), service **Budgeting** (`60d6bdc1-3c72-4de5-ad23-98aba8f6c048`), environment **production** (`16c83a3b-8d1d-4476-bcb6-6ab073be234c`), region sfo, one replica, a volume mounted at `/data`, public domain on port 3000.
+- Variables that exist on the service (names only): `APP_TIMEZONE`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `DATA_ENCRYPTION_KEY`, `ORIGIN`, `PORT`. `ORIGIN` and `BETTER_AUTH_URL` must be the full `https://...` URL. `list-variables` on the Railway tools returns values in plaintext: avoid it.
+- Railway builds the **repository's original branch** (`claude/vibrant-galileo-bo0ndu`); the owner could not change that setting. So `.github/workflows/ci.yml` has a final job, `deploy-branch`, that runs only on `main` after `check` and `docker` pass and fast-forwards that branch to `main`. Merging to `main` therefore deploys, but only green builds do.
+- A commit whose message contains `[skip ci]` skips CI, so it does **not** redeploy. Use it for documentation-only commits (this file was added that way).
+- The service builds **our `Dockerfile`** (checked in the build log: `COPY litestream.yml`, `COPY scripts/start.sh` stages), even though the service config shows a stale "RAILPACK" label. The Dockerfile sets `DATABASE_PATH=/data/budget.db`, so the SQLite file is on the persistent volume. `railway.json` configures the health check (`/healthz`) and one replica.
+- **Backups:** `LITESTREAM_BUCKET` is not set, so `scripts/start.sh` runs without Litestream and logs "running WITHOUT backups". The only backup is the admin page's "Download a backup now" button (Invites page). Restore steps are in `docs/go-live.md` (Path A, step 7). Adding continuous backups to Cloudflare R2 needs only the `LITESTREAM_*` variables, no code change (Path B in the same file).
+- Fly.io (Path B in `docs/go-live.md`, `fly.toml`) was written and tested in CI but **never deployed**.
+
+## 5. History
+
+| Change | Notes |
+| --- | --- |
+| First version | Monthly envelope budget, ledger, import, SimpleFIN, rules, reconcile, reports, PWA, Fly/Litestream deploy. |
+| PR #1 | Paycheck planner replaces the monthly budget: onboarding, bills, plans, tick/untick, projected balances, linking synced transactions, per-paycheck report. |
+| Direct commits to `main` | Railway target (`railway.json`), admin backup download, `npm run setup`, Fly app naming and runbook, the CI `deploy-branch` job. |
+| PR #2 | Calendar of recurring charges; bills auto-add to open plans. |
+| PR #3 | "Calm, revised" restyle: tokens, tab bar, ring, donut and rings in reports. |
+
+Older specs: `docs/plan.md` (the planner spec and its addenda; mostly historical now), `docs/research.md` (why this stack), `docs/archive/` (the first plan).
+
+## 6. What I could not verify, and drift to fix
+
+Nothing below has been started.
+- **`docs/go-live.md` Path A step 1 says Railway should deploy branch `main`.** In reality it follows `claude/vibrant-galileo-bo0ndu` (section 4). Update the text.
+- **Network access from a session:** at the time of writing the session sandbox could not reach `*.railway.app` with `curl`; use the Railway tools (project, service and environment ids above) to read deployments, status and logs instead.
+- **GitHub access:** the built-in GitHub MCP tools are retired. `gh` was installed, but `gh auth status` reported a failed login with `GH_TOKEN` in the last container. REST through `gh api` is the intended route; **test it first**. If it still fails, tell the owner what is blocked (opening and merging PRs) instead of looking for another way. `git push` to the repository worked in earlier containers; confirm it in yours.
+- Google Fonts load from a third party (cross-origin) and the service worker does not cache them, so offline the app falls back to the system font. Self-hosting the font files is a small follow-up.
+- SimpleFIN sync has only been tested against a fake bridge; no real bank account has been connected.
+- The service worker precaches the app shell; a visitor with an old installed copy needs a reload or two to see a new release.
+
+## 7. Suggested next steps (only if the owner asks)
+
+Continuous backups to Cloudflare R2; self-hosted font; connecting SimpleFIN for one real account; dark mode; fixing the doc drift above. Auto-drafting paychecks was explicitly declined.
+
+## 8. Housekeeping for the new session
+
+- The previous session's task list, scratch files, screenshots and plan file are gone with its container. Only what is in this repository and on the design canvas survived.
+- Follow the commit-trailer instructions in your own session's attribution notice; end every commit message with the trailers it names.
+- Use a branch per piece of work; keep `main` deployable.
