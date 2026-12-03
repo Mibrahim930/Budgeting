@@ -520,6 +520,32 @@ describe('paychecks', () => {
 			['Rent', '2030-01-01']
 		]);
 	});
+
+	it('never leaves a plan without a next payday when the field is cleared (A7)', () => {
+		const p = newExamplePaycheck();
+		// Biweekly from Jan 3: clearing it recomputes Jan 17, so nothing moves.
+		expect(updatePaycheck(db, alice, p, { nextDate: '' })).toEqual({ removed: [], added: [] });
+		expect(getPaycheck(db, alice, p)).toMatchObject({
+			nextDate: '2030-01-17',
+			windowEnd: '2030-01-17'
+		});
+		// With a new date in the same edit, the next payday follows the schedule from it.
+		updatePaycheck(db, alice, p, { date: '2030-01-17', nextDate: null });
+		expect(getPaycheck(db, alice, p)!.nextDate).toBe('2030-01-31');
+		// Without a schedule: date + 14 days.
+		const bobChecking = createAccount(db, bob, { name: 'Checking', type: 'checking' });
+		const q = createPaycheck(db, bob, {
+			date: '2030-01-03',
+			amountMinor: 1000,
+			accountId: bobChecking,
+			nextDate: '2030-01-10'
+		});
+		updatePaycheck(db, bob, q, { nextDate: '' });
+		expect(getPaycheck(db, bob, q)!.nextDate).toBe('2030-01-17');
+		// An edit that leaves the next payday out keeps it.
+		updatePaycheck(db, bob, q, { note: 'x' });
+		expect(getPaycheck(db, bob, q)!.nextDate).toBe('2030-01-17');
+	});
 });
 
 describe('which paycheck home shows', () => {
@@ -759,6 +785,55 @@ describe('the draft for a paycheck not planned yet', () => {
 		const phone = listBills(db, bob).find((b) => b.name === 'Phone')!.id;
 		addLine(db, bob, plan, { kind: 'bill', billId: phone, dueDate: '2026-12-03' });
 		expect(billsDueBeforePayday(db, bob, '2026-12-03', '2026-12-04')).toEqual([]);
+	});
+
+	it('bounds the gap of a plan still ahead so it never repeats an earlier draft (A13)', () => {
+		setUpOwner();
+		const names = (xs: { name: string; dueDate: string }[]) => xs.map((b) => [b.name, b.dueDate]);
+		// Planned early: Fri Dec 11 has a plan, Fri Dec 4 does not. The Dec 4 draft (offered, leading
+		// home) lists the gym (Dec 7) and the phone (Dec 3, its gap); the Dec 11 plan repeats neither.
+		const dec11 = createPaycheck(db, bob, {
+			date: '2026-12-11',
+			amountMinor: 100000,
+			accountId: bobChecking,
+			nextDate: '2026-12-18'
+		});
+		expect(draftPaycheck(db, bob, '2026-12-03').date).toBe('2026-12-04');
+		expect(billsDueBeforePayday(db, bob, '2026-12-03', '2026-12-11')).toEqual([]);
+		// The same when the earlier unplanned payday is today.
+		expect(billsDueBeforePayday(db, bob, '2026-12-04', '2026-12-11')).toEqual([]);
+
+		// Once Dec 4 is planned (without the gym), the Dec 11 plan's gap starts at that payday: the
+		// gym is due in no plan before Dec 11; the phone (Dec 3) is before Dec 4 and not counted.
+		createPaycheck(db, bob, {
+			date: '2026-12-04',
+			amountMinor: 100000,
+			accountId: bobChecking,
+			nextDate: '2026-12-11'
+		});
+		expect(names(billsDueBeforePayday(db, bob, '2026-12-03', '2026-12-11'))).toEqual([
+			['Gym membership', '2026-12-07']
+		]);
+		// From today when today is later than that payday.
+		expect(names(billsDueBeforePayday(db, bob, '2026-12-08', '2026-12-11'))).toEqual([]);
+		expect(getPaycheck(db, bob, dec11)!.lines).toEqual([]);
+	});
+
+	it('ignores a “previous payday” before the schedule’s anchor (A13)', () => {
+		// Every 2 weeks from Fri Dec 18: Dec 4 would be a payday by the cadence, but the person said
+		// their next payday is Dec 18, so everything from today counts.
+		upsertPaySchedule(db, bob, {
+			frequency: 'biweekly',
+			amountMinor: 100000,
+			anchorDate: '2026-12-18',
+			depositAccountId: bobChecking
+		});
+		createBill(db, bob, gymBill(bobChecking));
+		const d = draftPaycheck(db, bob, '2026-12-03');
+		expect(d.date).toBe('2026-12-18');
+		expect(d.dueBeforePayday.map((b) => [b.name, b.dueDate])).toEqual([
+			['Gym membership', '2026-12-07']
+		]);
 	});
 });
 

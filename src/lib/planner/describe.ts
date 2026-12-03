@@ -105,3 +105,37 @@ export function describeConfirm(r: ConfirmResult, today: string): string {
 			return 'Marked done.';
 	}
 }
+
+/**
+ * The eyebrow over a saved plan (spec 4.2 item 1): as for a draft before payday, "Payday today" on
+ * the day, then "Paid Fri, Dec 4 · next payday Fri, Dec 11".
+ */
+export function planHeadline(today: string, date: string, nextDate: string): string {
+	if (date >= today) return paydayHeadline(today, date);
+	return `Paid ${dayLabelFor(date, today)} · next payday ${dayLabelFor(nextDate, today)}`;
+}
+
+/** A bill that moved in or out of a plan when its dates were edited. */
+export interface MovedBillText {
+	label: string;
+	dueDate: string;
+}
+
+/**
+ * The line after "Edit dates or note" is saved (spec 4.2 item 10): "Saved." then one sentence per
+ * bill that left or joined the plan. `date` is the plan's payday after the edit.
+ */
+export function describeSaved(
+	moved: { removed: MovedBillText[]; added: MovedBillText[] },
+	date: string
+): string {
+	const sentences = [
+		...moved.removed.map((b) =>
+			b.dueDate < date
+				? `${b.label} is now before this payday and left this plan.`
+				: `${b.label} is now after your next payday and left this plan.`
+		),
+		...moved.added.map((b) => `${b.label} is now before your next payday and joined this plan.`)
+	];
+	return ['Saved.', ...new Set(sentences)].join(' ');
+}

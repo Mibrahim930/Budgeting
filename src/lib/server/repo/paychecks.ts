@@ -159,7 +159,7 @@ export function updatePaycheck(
 		accountId: patch.accountId ?? existing.accountId,
 		incomeCategoryId:
 			patch.incomeCategoryId !== undefined ? patch.incomeCategoryId : existing.incomeCategoryId,
-		nextDate: patch.nextDate !== undefined ? patch.nextDate || null : existing.nextDate,
+		nextDate: nextDateFor(db, userId, patch, existing),
 		note: patch.note !== undefined ? patch.note?.trim() || null : existing.note
 	};
 	validatePaycheck(db, userId, next);
@@ -195,6 +195,26 @@ export function updatePaycheck(
 		if (!datesChanged) return { removed: [], added: [] };
 		return syncPlanWindow(t, userId, id, existing, next);
 	});
+}
+
+/**
+ * The next payday an edit leaves a plan with: the one given; the saved one when the patch has none;
+ * and, when the patch clears it (`''` or null), the schedule's next payday after the (new) date, or
+ * date + 14 days without a schedule. A plan never loses its next payday by an edit (amendment A7):
+ * a stored null would silently widen a weekly plan's window to 14 days.
+ */
+function nextDateFor(
+	db: Db,
+	userId: string,
+	patch: Partial<PaycheckInput>,
+	existing: PaycheckRow
+): string | null {
+	if (patch.nextDate === undefined) return existing.nextDate;
+	if (patch.nextDate) return patch.nextDate;
+	const date = patch.date ?? existing.date;
+	if (!isDate(date)) return null;
+	const schedule = getPaySchedule(db, userId);
+	return schedule ? nextPayday(schedule, date) : addDays(date, DEFAULT_WINDOW_DAYS);
 }
 
 /** The bill half of `updatePaycheck`: run inside its transaction, after the dates are saved. */
@@ -923,6 +943,19 @@ export function pickCurrentPlan<T extends PlanWindow>(plans: T[], todayDate: str
 	);
 }
 
+/**
+ * The account a new plan is paid into (amendment A11): the pay schedule's deposit account while it
+ * is open and not a card or loan, else the first checking account, else the first other account
+ * that is not a debt. Null when there is none.
+ */
+export function defaultDepositAccountId(db: Db, userId: string): string | null {
+	const open = listAccounts(db, userId).filter((a) => !isDebtAccount(a));
+	const depositId = getPaySchedule(db, userId)?.depositAccountId;
+	const pick =
+		open.find((a) => a.id === depositId) ?? open.find((a) => a.type === 'checking') ?? open[0];
+	return pick?.id ?? null;
+}
+
 export interface PaycheckSuggestion extends PaydayOffer {
 	/** Null when there is no pay schedule to take a typical amount from. */
 	amountMinor: number | null;
@@ -940,8 +973,7 @@ export function suggestNextPaycheck(
 	todayDate = today()
 ): PaycheckSuggestion {
 	const schedule = getPaySchedule(db, userId);
-	const fallbackAccount =
-		listAccounts(db, userId).find((a) => a.type === 'checking') ?? listAccounts(db, userId)[0];
+	const accountId = defaultDepositAccountId(db, userId);
 	if (!schedule) {
 		return {
 			date: todayDate,
@@ -949,22 +981,29 @@ export function suggestNextPaycheck(
 			late: false,
 			alternative: null,
 			amountMinor: null,
-			accountId: fallbackAccount?.id ?? null,
+			accountId,
 			incomeCategoryId: defaultIncomeCategoryId(db, userId)
 		};
 	}
 	return {
 		...paydayToPlan(schedule, planWindows(db, userId), todayDate),
 		amountMinor: schedule.amountMinor,
-		accountId: schedule.depositAccountId ?? fallbackAccount?.id ?? null,
+		accountId,
 		incomeCategoryId: schedule.incomeCategoryId ?? defaultIncomeCategoryId(db, userId)
 	};
 }
 
 /**
- * Bills due before a payday that are in no plan (the "gap", spec 5.4 and amendment A2): occurrences
- * with `max(today, the payday before it) <= due < payday`. Empty once the payday has come. The
- * bound "the payday before it" needs a schedule; without one it is just today.
+ * Bills due before a payday that are in no plan (the "gap", spec 5.4 and amendments A2 and A13):
+ * occurrences with `from <= due < payday`, empty once the payday has come. Used for the offered
+ * draft and for a plan that is still ahead (leading home, or as a row under it).
+ *
+ * `from` is today, raised to the previous scheduled payday when there is one: bills from that day
+ * on belong to that payday's paycheck. Two refinements keep the list from repeating what home
+ * already shows:
+ * - when that previous payday is still to come (or is today) and no plan covers it, its own draft
+ *   lists those bills and the gap before it, so this list is empty;
+ * - a "previous payday" before the schedule's anchor never happened, so it is ignored.
  */
 export function billsDueBeforePayday(
 	db: Db,
@@ -974,8 +1013,17 @@ export function billsDueBeforePayday(
 ): BillOccurrence[] {
 	if (payday <= todayDate) return [];
 	const schedule = getPaySchedule(db, userId);
-	const previous = schedule ? paydayOnOrBefore(schedule, addDays(payday, -1)) : todayDate;
-	const from = previous > todayDate ? previous : todayDate;
+	let from = todayDate;
+	if (schedule) {
+		const previous = paydayOnOrBefore(schedule, addDays(payday, -1));
+		if (previous >= schedule.anchorDate) {
+			const covered = planWindows(db, userId).some(
+				(p) => p.date <= previous && previous < p.windowEnd
+			);
+			if (previous >= todayDate && !covered) return [];
+			if (previous > from) from = previous;
+		}
+	}
 	return billsDueBetween(db, userId, from, payday).filter((o) => !o.plannedLineId);
 }
 

@@ -1,22 +1,32 @@
-import { today } from '$lib/month';
+import { addDays, today } from '$lib/month';
 import { describeConfirm } from '$lib/planner/describe';
-import { fail, type RequestEvent } from '@sveltejs/kit';
+import { fail, redirect, type RequestEvent } from '@sveltejs/kit';
 import { getDb, type Db } from './db/client';
-import { parseLineForm, parseLinePatch } from './forms';
+import { parseLineForm, parseLinePatch, parsePaycheckForm, parsePaycheckPatch } from './forms';
 import { handleValidation, requireUserId } from './page-helpers';
 import { createAccount, listAccounts } from './repo/accounts';
+import { billsDueBetween } from './repo/bills';
+import { getPaySchedule } from './repo/pay-schedule';
 import {
 	addLine,
 	allocateLeftover,
 	confirmIncome,
 	confirmLine,
+	createPaycheck,
+	deletePaycheck,
 	getPaycheckRow,
+	homeTarget,
 	linkIncome,
 	linkLine,
+	pickHomeView,
+	planWindows,
 	removeLine,
+	suggestNextPaycheck,
 	unconfirmIncome,
 	unconfirmLine,
-	updateLine
+	updateLine,
+	updatePaycheck,
+	type BillPick
 } from './repo/paychecks';
 import { ValidationError } from './repo/transactions';
 
@@ -70,10 +80,94 @@ function defaultSavingsName(db: Db, userId: string): string {
 }
 
 /**
+ * Where a plan is shown: home (`/`) when it is what home leads with today, else its own page.
+ */
+export function planHref(db: Db, userId: string, paycheckId: string, now = today()): string {
+	const plans = planWindows(db, userId);
+	const target = homeTarget(
+		suggestNextPaycheck(db, userId, now),
+		!!getPaySchedule(db, userId),
+		plans,
+		now
+	);
+	const { lead } = pickHomeView(plans, target, now);
+	return lead?.kind === 'plan' && lead.id === paycheckId ? '/' : `/paychecks/${paycheckId}`;
+}
+
+/** The posted bill occurrences that are still in no plan (a stale draft may list one that is). */
+function freeBills(db: Db, userId: string, picks: BillPick[]): BillPick[] {
+	const dates = picks.map((b) => b.dueDate).sort();
+	if (dates.length === 0) return [];
+	const free = new Set(
+		billsDueBetween(db, userId, dates[0], addDays(dates.at(-1)!, 1))
+			.filter((o) => !o.plannedLineId)
+			.map((o) => `${o.billId}|${o.dueDate}`)
+	);
+	return picks.filter((b) => free.has(`${b.billId}|${b.dueDate}`));
+}
+
+/**
  * Form actions shared by every page that shows a paycheck plan (`/` and `/paychecks/[id]`).
  * Lines are addressed by `id`, paychecks by `paycheckId`.
  */
 export const paycheckActions = {
+	/**
+	 * "Plan this paycheck": save the draft as a plan with the bills it listed. The account and income
+	 * category are chosen here, never posted. A plan already dated that day (a double tap, or a stale
+	 * page) is opened instead of creating a second one.
+	 */
+	startPlan: async ({ locals, request }: RequestEvent) => {
+		const userId = requireUserId(locals);
+		const form = await request.formData();
+		const db = getDb();
+		const now = today();
+		const result = await handleValidation(() => {
+			const { input, billOccurrences } = parsePaycheckForm(form);
+			const existing = planWindows(db, userId).find((p) => p.date === input.date);
+			if (existing) return { id: existing.id };
+			const s = suggestNextPaycheck(db, userId, now);
+			if (!s.accountId) throw new ValidationError('Add an account first');
+			const id = createPaycheck(
+				db,
+				userId,
+				{ ...input, accountId: s.accountId, incomeCategoryId: s.incomeCategoryId },
+				{ billOccurrences: freeBills(db, userId, billOccurrences) }
+			);
+			return { id };
+		});
+		if ('id' in result) redirect(303, planHref(db, userId, result.id, now));
+		return result;
+	},
+	/**
+	 * Edit a saved plan (the pinned amount, or "Edit dates or note"). Once "Paycheck received" is
+	 * checked off, the amount and payday are locked: changing them would rewrite the recorded income
+	 * from Plan mode (amendment A3).
+	 */
+	updatePaycheck: action((userId, form) => {
+		const db = getDb();
+		const id = field(form, 'paycheckId');
+		const patch = parsePaycheckPatch(form);
+		const p = getPaycheckRow(db, userId, id);
+		if (!p) throw new ValidationError('Paycheck not found');
+		const changes =
+			(patch.amountMinor !== undefined && patch.amountMinor !== p.amountMinor) ||
+			(patch.date !== undefined && patch.date !== p.date);
+		if (p.incomeTxnId && changes) {
+			throw new ValidationError(
+				'Uncheck “Paycheck received” first to change the amount or the payday'
+			);
+		}
+		return { saved: true, moved: updatePaycheck(db, userId, id, patch) };
+	}),
+	/** Delete a plan (refused while anything is checked off), then go home. */
+	deletePaycheck: async (event: RequestEvent) => {
+		const result = await action((userId, form) => {
+			deletePaycheck(getDb(), userId, field(form, 'paycheckId'));
+			return { deleted: true };
+		})(event);
+		if ('deleted' in result) redirect(303, '/');
+		return result;
+	},
 	confirmLine: action((userId, form) => {
 		const id = field(form, 'id');
 		const now = today();

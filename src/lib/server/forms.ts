@@ -112,6 +112,23 @@ export function parsePaycheckForm(f: FormData): {
 	};
 }
 
+/**
+ * Parse an edit to a saved plan (the pinned amount, or "Edit dates or note"): only the fields
+ * present among `date`, `amount`, `nextDate` and `note` change. A next payday that is present but
+ * empty is refused rather than stored as "none" (which would silently widen the plan to 14 days).
+ */
+export function parsePaycheckPatch(f: FormData): Partial<PaycheckInput> {
+	const patch: Partial<PaycheckInput> = {};
+	if (f.has('date')) patch.date = str(f, 'date');
+	if (f.has('amount')) patch.amountMinor = amount(str(f, 'amount'), 'Enter the pay amount');
+	if (f.has('nextDate')) {
+		patch.nextDate = str(f, 'nextDate');
+		if (!patch.nextDate) throw new ValidationError('Pick your next payday');
+	}
+	if (f.has('note')) patch.note = str(f, 'note') || null;
+	return patch;
+}
+
 /** Parse the "Add to plan" form. Bill lines may leave the amount empty to use the bill's. */
 export function parseLineForm(f: FormData): LineInput {
 	const kind = str(f, 'kind') as LineKind;

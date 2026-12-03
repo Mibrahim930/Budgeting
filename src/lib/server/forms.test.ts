@@ -5,6 +5,7 @@ import {
 	parseLinePatch,
 	parseOnboardingForm,
 	parsePaycheckForm,
+	parsePaycheckPatch,
 	parsePayScheduleForm
 } from './forms';
 import { ValidationError } from './repo/transactions';
@@ -75,6 +76,24 @@ describe('planner forms', () => {
 			{ billId: 'b2', dueDate: '2030-01-12' }
 		]);
 		expect(() => parsePaycheckForm(form({ amount: '' }))).toThrow('pay amount');
+	});
+
+	it('parses an edit to a plan: only the fields present', () => {
+		expect(parsePaycheckPatch(form({}))).toEqual({});
+		expect(parsePaycheckPatch(form({ amount: '950', paycheckId: 'p1' }))).toEqual({
+			amountMinor: 95000
+		});
+		expect(
+			parsePaycheckPatch(
+				form({ date: ' 2030-01-03 ', nextDate: '2030-01-17', note: '', accountId: 'a2' })
+			)
+		).toEqual({ date: '2030-01-03', nextDate: '2030-01-17', note: null });
+		expect(parsePaycheckPatch(form({ note: ' bonus ' }))).toEqual({ note: 'bonus' });
+		expect(() => parsePaycheckPatch(form({ amount: 'lots' }))).toThrow('Enter the pay amount');
+		// A cleared next payday is refused, not stored as "none" (amendment A7).
+		expect(() => parsePaycheckPatch(form({ date: '2030-01-03', nextDate: ' ' }))).toThrow(
+			'Pick your next payday'
+		);
 	});
 
 	it('parses lines and line edits', () => {

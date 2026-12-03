@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { addDays } from '$lib/month';
 import {
 	dateLabel,
 	dayLabel,
 	dayLabelFor,
 	describeBill,
 	describeConfirm,
+	describeSaved,
 	ordinal,
 	paydayHeadline,
+	planHeadline,
 	type ConfirmResult
 } from './describe';
 
@@ -128,4 +131,51 @@ describe('describeConfirm', () => {
 	])('%o → %s', (patch, text) =>
 		expect(describeConfirm({ ...base, ...patch }, '2026-12-03')).toBe(text)
 	);
+});
+
+describe('planHeadline', () => {
+	it.each([
+		['2026-12-03', '2026-12-04', 'Payday tomorrow'],
+		['2026-12-01', '2026-12-04', 'Payday in 3 days'],
+		['2026-11-20', '2026-12-04', 'Next payday'],
+		['2026-12-04', '2026-12-04', 'Payday today'],
+		['2026-12-05', '2026-12-04', 'Paid Fri, Dec 4 · next payday Fri, Dec 11'],
+		['2026-12-30', '2026-12-25', 'Paid Fri, Dec 25 · next payday Fri, Jan 1, 2027']
+	])('on %s for %s: %s', (today, date, text) => {
+		expect(planHeadline(today, date, addDays(date, 7))).toBe(text);
+	});
+});
+
+describe('describeSaved', () => {
+	it('says what moved after the dates change', () => {
+		const none = { removed: [], added: [] };
+		expect(describeSaved(none, '2026-12-04')).toBe('Saved.');
+		expect(
+			describeSaved(
+				{
+					removed: [{ label: 'Gym membership', dueDate: '2026-12-07' }],
+					added: [{ label: 'Netflix', dueDate: '2026-12-03' }]
+				},
+				'2026-12-02'
+			)
+		).toBe(
+			'Saved. Gym membership is now after your next payday and left this plan. Netflix is now before your next payday and joined this plan.'
+		);
+		// Payday moved later than a bill: it is now before this payday. A weekly bill reads once.
+		expect(
+			describeSaved(
+				{
+					removed: [
+						{ label: 'Phone', dueDate: '2026-12-03' },
+						{ label: 'Lunch club', dueDate: '2026-12-12' },
+						{ label: 'Lunch club', dueDate: '2026-12-19' }
+					],
+					added: []
+				},
+				'2026-12-04'
+			)
+		).toBe(
+			'Saved. Phone is now before this payday and left this plan. Lunch club is now after your next payday and left this plan.'
+		);
+	});
 });
