@@ -98,3 +98,23 @@ These are binding. Where one conflicts with spec.md or build-plan.md, the amendm
 
 **Required fix.** (a) Pass a high limit on /paychecks or page it. (b) Use one rule: chips for savings-type accounts, plus 'Savings' when no savings-type account exists; put other non-debt accounts behind "Another account". (c) Add a fourth message: "Due {day}, inside your {day} plan, which is already checked off. Add it there if you still need to pay it." with a link.
 
+
+## A13 (carried from the first milestone's verification) — applies in M2
+
+Every day printed on home (eyebrow, title, card headings, rows) uses `dayLabelFor(date, data.today)` from `src/lib/planner/describe.ts`, so a payday in another year shows its year. The old sentences "Your next payday looks like …" and "Bills before …" still use `dayLabel`; M2 replaces them.
+
+M2 also decides and tests the lower bound of the "also due before this paycheck arrives" line on a plan that is still ahead (`billsDueBeforePayday`), so it never repeats bills that an earlier unplanned payday's draft already lists.
+
+## A14 (carried) — applies in M4
+
+"Stop this bill" gets a confirmation, and its text must say that past paychecks keep the bill (ended plans are no longer changed by a bill edit, stop or delete). The spec 4.7 wording "It will be removed from plans you haven't checked off" is replaced by: "Stop {name} after today? It will be removed from plans you haven't checked off yet. Past paychecks keep it."
+
+The "Bill saved" message is driven by `updateBill`'s `touched` list: "Bill saved. Your {day} plan was updated too." when one plan changed, "Bill saved. {n} plans were updated too." for more, and plain "Bill saved." when none did.
+
+## A15 (carried) — applies in M6
+
+The documentation pass replaces every mention of the deleted `pickHomePaycheck` with `pickHomeView` / `pickCurrentPlan`, and rewrites docs/HANDOFF.md sections 1 to 3 and 6 for the new home sheet.
+
+## A16 — applies in every milestone
+
+Commit subjects describe the change in plain words and never contain milestone or amendment ids ("M2", "A7").
