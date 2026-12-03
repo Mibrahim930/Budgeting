@@ -1,6 +1,5 @@
 import { today } from '$lib/month';
 import { getDb } from '$lib/server/db/client';
-import { needsOnboarding } from '$lib/server/onboarding';
 import { loadBillFormOptions, requireUserId } from '$lib/server/page-helpers';
 import { paycheckActions } from '$lib/server/paycheck-actions';
 import { homeSheet } from '$lib/server/repo/home';
@@ -12,8 +11,6 @@ import type { Actions, PageServerLoad } from './$types';
 export const load: PageServerLoad = ({ locals, url }) => {
 	const userId = requireUserId(locals);
 	const db = getDb();
-	if (needsOnboarding(db, userId)) redirect(303, '/welcome');
-
 	const now = today();
 	// `/?plan=<date>` asks for that payday: a plan dated that day opens; otherwise its draft leads.
 	const sheet = homeSheet(db, userId, now, {

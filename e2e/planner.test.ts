@@ -34,7 +34,9 @@ test('bills are added, listed with their next due date, and edited', async ({ pa
 	await page.getByRole('link', { name: 'Bills', exact: true }).click();
 	await expect(page).toHaveURL(/\/bills$/);
 	await expect(page.getByRole('heading', { name: 'Bills & subscriptions' })).toBeVisible();
-	await expect(page.getByText('Before each payday')).toBeVisible();
+	await expect(page.getByText('What charges you regularly, and when.')).toBeVisible();
+	// The Phone bill from setup is already listed.
+	await expect(billRow(page, 'Phone')).toContainText('$40.00');
 
 	// Three fields and a repeat (monthly by default); the account is the one the pay goes into.
 	await page.getByRole('button', { name: 'Add a bill or subscription' }).click();

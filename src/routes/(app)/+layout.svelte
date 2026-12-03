@@ -54,8 +54,13 @@
 	</div>
 </header>
 
-<main class="mx-auto max-w-5xl px-4 pt-5 pb-28 md:pb-8">
+<main
+	class="mx-auto max-w-5xl px-4 pt-5 md:pb-8 {page.url.pathname === '/welcome' ? 'pb-8' : 'pb-28'}"
+>
 	{@render children()}
 </main>
 
-<TabBar {tabs} {more} isActive={(href) => isActive(href, page.url.pathname)} />
+<!-- Setup is one page with its own way out (Settings at its foot); the tabs wait until it's done. -->
+{#if page.url.pathname !== '/welcome'}
+	<TabBar {tabs} {more} isActive={(href) => isActive(href, page.url.pathname)} />
+{/if}

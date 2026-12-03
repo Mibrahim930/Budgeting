@@ -4,9 +4,7 @@
 	let { data, form } = $props();
 </script>
 
-<h1 class="mb-4 display">
-	{data.isFirstUser ? 'Create the admin account' : 'Create your account'}
-</h1>
+<h1 class="mb-4 display">Create your account</h1>
 
 {#if !data.isFirstUser && !data.inviteValid}
 	<p class="error" role="alert">

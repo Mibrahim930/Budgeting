@@ -18,7 +18,7 @@ async function signUp(page: import('@playwright/test').Page, u: typeof admin) {
 test('first visitor creates the admin account, invites a friend', async ({ page }) => {
 	await page.goto('/');
 	await expect(page).toHaveURL(/\/signup/);
-	await expect(page.getByRole('heading', { name: 'Create the admin account' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Create your account' })).toBeVisible();
 	await signUp(page, admin);
 
 	await page.goto('/admin/invites');

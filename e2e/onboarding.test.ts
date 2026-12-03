@@ -12,6 +12,20 @@ test('a new user is onboarded and lands on the home page', async ({ page }) => {
 	await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 	await expect(page).toHaveURL(/\/welcome$/);
 
+	// 1. Your pay.
+	await page.getByLabel('When is your next payday?').fill('2030-01-03');
+	await page.getByLabel('How much do you get paid?').fill('2000');
+	await page.getByRole('radio', { name: 'Every 2 weeks' }).check();
+
+	// 2. What comes out regularly? A suggestion adds a row with its name. The Phone bill is due
+	// after every window later specs use.
+	await page.getByRole('button', { name: 'Phone', exact: true }).click();
+	await expect(page.getByLabel('Bill name')).toHaveValue('Phone');
+	await page.getByLabel('Bill amount').fill('40');
+	await page.getByLabel('Next charge date').fill('2031-06-15');
+
+	// Balances are optional, in a closed section.
+	await page.getByText("Add what's in your accounts (optional)").click();
 	await page.getByLabel('Checking account name').fill('Main checking');
 	await page.getByLabel('Checking balance').fill('1000');
 
@@ -24,15 +38,15 @@ test('a new user is onboarded and lands on the home page', async ({ page }) => {
 	await page.getByLabel('Debt type').selectOption('credit');
 	await page.getByLabel('Amount owed').fill('300');
 
-	await page.getByLabel('Pay frequency').selectOption('biweekly');
-	await page.getByLabel('Take-home pay').fill('2000');
-	await page.getByLabel('Next payday').fill('2030-01-03');
 	await page.getByRole('button', { name: 'Finish setup' }).click();
 
+	// Home is the draft for the payday just entered.
 	await expect(page).toHaveURL(/\/$/);
 	const home = page.getByTestId('home');
 	await expect(home).toBeVisible();
 	await expect(home.getByRole('button', { name: 'Plan this paycheck' })).toBeVisible();
+	await expect(home.getByRole('heading', { name: 'Thu, Jan 3, 2030 paycheck' })).toBeVisible();
+	await expect(home.getByText('Nothing is due before Thu, Jan 17, 2030.')).toBeVisible();
 	// The pay schedule exists, so no set-up card.
 	await expect(home.getByText('Set up your pay schedule')).toHaveCount(0);
 	await expect(page.getByRole('link', { name: 'Paychecks', exact: true })).toHaveAttribute(
@@ -46,6 +60,14 @@ test('a new user is onboarded and lands on the home page', async ({ page }) => {
 	await expect(account('Main checking')).toContainText('$1,000.00');
 	await expect(account('Emergency')).toContainText('$250.00');
 	await expect(account('Visa')).toContainText('-$300.00');
+
+	await page.goto('/bills');
+	await expect(
+		page
+			.getByRole('list', { name: 'Active bills' })
+			.getByRole('listitem')
+			.filter({ hasText: 'Phone' })
+	).toContainText('$40.00');
 });
 
 test('the wizard is shown only once', async ({ page }) => {

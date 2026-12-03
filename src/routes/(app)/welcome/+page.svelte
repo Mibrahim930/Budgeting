@@ -1,25 +1,58 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { tick } from 'svelte';
 
-	let { data, form } = $props();
+	let { form } = $props();
 
+	type BillRow = { key: number; name: string; amount: string; nextDate: string };
 	type SavingsRow = { name: string; balance: string };
 	type DebtRow = { name: string; type: 'credit' | 'loan'; owed: string };
 
+	const FREQUENCIES = [
+		{ value: 'weekly', label: 'Every week' },
+		{ value: 'biweekly', label: 'Every 2 weeks' },
+		{ value: 'semimonthly', label: 'Twice a month' },
+		{ value: 'monthly', label: 'Once a month' }
+	] as const;
+	const SUGGESTIONS = ['Rent', 'Phone', 'Gym', 'Netflix', 'Spotify'];
+
+	let frequency = $state('biweekly');
+	let bills = $state<BillRow[]>([]);
 	let savings = $state<SavingsRow[]>([]);
 	let debts = $state<DebtRow[]>([]);
-	let frequency = $state('biweekly');
 	let busy = $state(false);
+
+	let nextKey = 0;
+	const nameInputs: Record<number, HTMLInputElement> = {};
+	const amountInputs: Record<number, HTMLInputElement> = {};
+
+	/** A suggestion is offered until a row has its name. */
+	const suggestions = $derived(
+		SUGGESTIONS.filter((s) => !bills.some((b) => b.name.trim().toLowerCase() === s.toLowerCase()))
+	);
+	const billsJson = $derived(
+		JSON.stringify(bills.map(({ name, amount, nextDate }) => ({ name, amount, nextDate })))
+	);
+
+	/** A chip's row starts with its name, so the cursor goes to the amount; "+ Add another" to the name. */
+	async function addBill(name = '') {
+		const key = nextKey++;
+		bills.push({ key, name, amount: '', nextDate: '' });
+		await tick();
+		(name ? amountInputs[key] : nameInputs[key])?.focus();
+	}
 
 	const addSavings = () => savings.push({ name: '', balance: '' });
 	const addDebt = () => debts.push({ name: '', type: 'credit', owed: '' });
+
+	const chip =
+		'relative inline-flex min-h-9 cursor-pointer items-center rounded-full border border-hairline bg-surface px-3 text-xs font-bold whitespace-nowrap text-ink hover:border-accent';
 </script>
 
 <div class="mx-auto max-w-2xl">
-	<h1 class="display">Welcome! Let's get you set up</h1>
+	<h1 class="display">Let's set up your paydays</h1>
 	<p class="mt-1 mb-4 text-sm text-muted">
-		Tell us where you stand today: what's in your accounts, what you owe, and when you get paid.
-		We'll use it to plan each paycheck. Everything here can be changed later.
+		Two quick things, then you can plan your first paycheck. Everything can be changed later.
 	</p>
 
 	<form
@@ -33,11 +66,176 @@
 			};
 		}}
 	>
-		{#if form?.error}<p class="error" role="alert">{form.error}</p>{/if}
+		<section class="card" aria-labelledby="w-pay-heading">
+			<h2 id="w-pay-heading" class="mb-3 text-sm font-extrabold">1. Your pay</h2>
+			<div class="grid gap-4 sm:grid-cols-2">
+				<div>
+					<label class="label" for="w-anchor">When is your next payday?</label>
+					<input
+						class="input"
+						id="w-anchor"
+						name="anchorDate"
+						type="date"
+						required
+						aria-describedby="w-anchor-hint"
+					/>
+					<p id="w-anchor-hint" class="mt-1 text-xs text-muted">
+						Already paid this week? Pick the day you got it.
+					</p>
+				</div>
+				<div>
+					<label class="label" for="w-amount">How much do you get paid?</label>
+					<input
+						class="input tabular-nums"
+						id="w-amount"
+						name="amount"
+						inputmode="decimal"
+						autocomplete="off"
+						placeholder="0.00"
+						required
+						aria-describedby="w-amount-hint"
+					/>
+					<p id="w-amount-hint" class="mt-1 text-xs text-muted">
+						Your usual take-home amount. You can change it for any paycheck.
+					</p>
+				</div>
+				<fieldset class="sm:col-span-2">
+					<legend class="label">How often?</legend>
+					<div class="flex flex-wrap gap-1.5">
+						{#each FREQUENCIES as f (f.value)}
+							<label
+								class="{chip} has-checked:border-accent has-checked:bg-accent has-checked:text-white has-focus-visible:ring-2 has-focus-visible:ring-accent/40"
+							>
+								<input
+									type="radio"
+									class="absolute inset-0 m-0 cursor-pointer appearance-none rounded-full opacity-0"
+									name="frequency"
+									value={f.value}
+									bind:group={frequency}
+								/>{f.label}
+							</label>
+						{/each}
+					</div>
+				</fieldset>
+				{#if frequency === 'semimonthly'}
+					<div class="grid grid-cols-2 items-end gap-3 sm:col-span-2">
+						<div>
+							<label class="label" for="w-semi1">First payday of the month</label>
+							<input
+								class="input"
+								id="w-semi1"
+								name="semiDay1"
+								type="number"
+								min="1"
+								max="31"
+								value="1"
+							/>
+						</div>
+						<div>
+							<label class="label" for="w-semi2">Second payday of the month</label>
+							<input
+								class="input"
+								id="w-semi2"
+								name="semiDay2"
+								type="number"
+								min="1"
+								max="31"
+								value="15"
+							/>
+						</div>
+					</div>
+				{/if}
+			</div>
+		</section>
 
-		<section class="card">
-			<h2 class="mb-1 text-sm font-extrabold">1. Checking</h2>
-			<p class="mb-3 text-sm text-muted">The account your paycheck lands in.</p>
+		<section class="card" aria-labelledby="w-bills-heading">
+			<h2 id="w-bills-heading" class="mb-1 text-sm font-extrabold">2. What comes out regularly?</h2>
+			<p class="mb-3 text-sm text-muted">
+				Bills and subscriptions that charge you on a schedule. You'll be warned about each one
+				before payday.
+			</p>
+			<input type="hidden" name="bills" value={billsJson} />
+			{#if suggestions.length}
+				<div class="mb-3 flex flex-wrap gap-1.5">
+					{#each suggestions as s (s)}
+						<button type="button" class={chip} onclick={() => addBill(s)}>{s}</button>
+					{/each}
+				</div>
+			{/if}
+			{#if bills.length}
+				<ul class="mb-3 space-y-3">
+					{#each bills as row, i (row.key)}
+						{@const named = !!row.name.trim()}
+						<li
+							class="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
+						>
+							<div class="col-span-3 sm:col-span-1">
+								<label class="label" for="w-bill-name-{row.key}">
+									<span class="sr-only">Bill name</span><span aria-hidden="true">Name</span>
+								</label>
+								<input
+									class="input"
+									id="w-bill-name-{row.key}"
+									bind:value={row.name}
+									bind:this={nameInputs[row.key]}
+									placeholder="e.g. Rent, Gym, Netflix"
+									autocomplete="off"
+								/>
+							</div>
+							<div>
+								<label class="label" for="w-bill-amount-{row.key}">
+									<span class="sr-only">Bill amount</span><span aria-hidden="true">Amount</span>
+								</label>
+								<input
+									class="input tabular-nums"
+									id="w-bill-amount-{row.key}"
+									bind:value={row.amount}
+									bind:this={amountInputs[row.key]}
+									inputmode="decimal"
+									autocomplete="off"
+									placeholder="0.00"
+									required={named}
+								/>
+							</div>
+							<div>
+								<label class="label" for="w-bill-date-{row.key}">
+									<span class="sr-only">Next charge date</span><span aria-hidden="true"
+										>Next charge</span
+									>
+								</label>
+								<input
+									class="input"
+									id="w-bill-date-{row.key}"
+									type="date"
+									bind:value={row.nextDate}
+									required={named}
+								/>
+							</div>
+							<button
+								type="button"
+								class="px-2 py-2 text-muted hover:text-danger"
+								aria-label="Remove {row.name.trim() || 'bill'}"
+								onclick={() => bills.splice(i, 1)}>✕</button
+							>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			<button type="button" class="btn-secondary" onclick={() => addBill()}>+ Add another</button>
+			<p class="mt-3 text-xs text-muted">
+				Each one repeats every month; you can change that later under Bills. Skip this if you like.
+			</p>
+		</section>
+
+		<details class="card">
+			<summary class="cursor-pointer text-sm font-extrabold">
+				Add what's in your accounts (optional)
+			</summary>
+			<p class="mt-2 mb-3 text-sm text-muted">
+				Today's balances, if you'd like the plan to show where your money ends up. Left closed, you
+				start with a Checking account at $0.
+			</p>
+
 			<div class="grid gap-3 sm:grid-cols-2">
 				<div>
 					<label class="label" for="w-checking-name">Checking account name</label>
@@ -60,13 +258,8 @@
 					/>
 				</div>
 			</div>
-		</section>
 
-		<section class="card">
-			<h2 class="mb-1 text-sm font-extrabold">2. Savings</h2>
-			<p class="mb-3 text-sm text-muted">
-				Savings or emergency accounts, with their balance today.
-			</p>
+			<h3 class="mt-5 mb-2 text-sm font-bold">Savings</h3>
 			<input type="hidden" name="savings" value={JSON.stringify(savings)} />
 			<div class="space-y-3">
 				{#each savings as row, i (i)}
@@ -100,18 +293,13 @@
 							>
 						</div>
 					</div>
-				{:else}
-					<p class="text-sm text-muted">No savings account yet? You can add one later.</p>
 				{/each}
 			</div>
-			<button type="button" class="btn-secondary mt-3" onclick={addSavings}
+			<button type="button" class="btn-secondary mt-2" onclick={addSavings}
 				>+ Add savings account</button
 			>
-		</section>
 
-		<section class="card">
-			<h2 class="mb-1 text-sm font-extrabold">3. Debts</h2>
-			<p class="mb-3 text-sm text-muted">Credit cards and loans, with what you owe today.</p>
+			<h3 class="mt-5 mb-2 text-sm font-bold">Debts</h3>
 			<input type="hidden" name="debts" value={JSON.stringify(debts)} />
 			<div class="space-y-3">
 				{#each debts as row, i (i)}
@@ -152,81 +340,15 @@
 							>
 						</div>
 					</div>
-				{:else}
-					<p class="text-sm text-muted">No debts? Great. Skip this step.</p>
 				{/each}
 			</div>
-			<button type="button" class="btn-secondary mt-3" onclick={addDebt}>+ Add debt</button>
-		</section>
+			<button type="button" class="btn-secondary mt-2" onclick={addDebt}>+ Add debt</button>
+		</details>
 
-		<section class="card">
-			<h2 class="mb-1 text-sm font-extrabold">4. Income</h2>
-			<p class="mb-3 text-sm text-muted">
-				How often you're paid and roughly how much. You'll type the exact amount for each paycheck.
-			</p>
-			<div class="grid gap-3 sm:grid-cols-3">
-				<div>
-					<label class="label" for="w-frequency">Pay frequency</label>
-					<select class="input" id="w-frequency" name="frequency" bind:value={frequency}>
-						<option value="weekly">Every week</option>
-						<option value="biweekly">Every 2 weeks</option>
-						<option value="semimonthly">Twice a month</option>
-						<option value="monthly">Once a month</option>
-					</select>
-				</div>
-				<div>
-					<label class="label" for="w-amount">Take-home pay</label>
-					<input
-						class="input"
-						id="w-amount"
-						name="amount"
-						inputmode="decimal"
-						placeholder="0.00"
-						required
-					/>
-				</div>
-				<div>
-					<label class="label" for="w-anchor">Next payday</label>
-					<input
-						class="input"
-						id="w-anchor"
-						name="anchorDate"
-						type="date"
-						value={data.today}
-						required
-					/>
-				</div>
-				{#if frequency === 'semimonthly'}
-					<div>
-						<label class="label" for="w-semi1">First payday of the month</label>
-						<input
-							class="input"
-							id="w-semi1"
-							name="semiDay1"
-							type="number"
-							min="1"
-							max="31"
-							value="1"
-						/>
-					</div>
-					<div>
-						<label class="label" for="w-semi2">Second payday of the month</label>
-						<input
-							class="input"
-							id="w-semi2"
-							name="semiDay2"
-							type="number"
-							min="1"
-							max="31"
-							value="15"
-						/>
-					</div>
-				{/if}
-			</div>
-		</section>
-
-		<div class="flex justify-end">
-			<button class="btn w-full sm:w-auto" disabled={busy}>Finish setup</button>
-		</div>
+		<!-- Next to the button, so a refused setup says why where the person just tapped. -->
+		{#if form?.error}<p class="error" role="alert">{form.error}</p>{/if}
+		<button class="btn w-full" disabled={busy}>Finish setup</button>
 	</form>
+
+	<p class="mt-6 text-center text-sm md:hidden"><a class="link" href="/settings">Settings</a></p>
 </div>
