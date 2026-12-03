@@ -1,15 +1,24 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import BillForm from '$lib/components/BillForm.svelte';
-	import { dateLabel, dayLabel, describeBill } from '$lib/planner/describe';
+	import { dateLabel, dayLabelFor, describeBill, describeBillSaved } from '$lib/planner/describe';
 
 	let { data, form } = $props();
 
-	/** Asked inside enhance: its fetch ignores a submit event's preventDefault. */
+	// Asked inside enhance: its fetch ignores a submit event's preventDefault. Past paychecks keep
+	// the bill either way (a stop or delete never changes a plan whose window has ended).
+	const confirmStop = ({ cancel }: { cancel: () => void }) => {
+		if (
+			!confirm(
+				`Stop ${data.bill.name} after today? It will be removed from plans you haven't checked off yet. Past paychecks keep it.`
+			)
+		)
+			cancel();
+	};
 	const confirmDelete = ({ cancel }: { cancel: () => void }) => {
 		if (
 			!confirm(
-				'Delete this bill? It will be removed from plans you haven’t checked off. Past paychecks and items you already checked off keep it.'
+				`Delete ${data.bill.name}? Its items will be removed from plans you haven't checked off yet. Past paychecks and items you already checked off keep it.`
 			)
 		)
 			cancel();
@@ -20,7 +29,7 @@
 <h1 class="display">{data.bill.name}</h1>
 <p class="mb-4 text-sm text-muted">
 	{describeBill(data.bill)}{data.nextDue
-		? ` · Next due ${dayLabel(data.nextDue)}, ${data.nextDue.slice(0, 4)}`
+		? ` · Next due ${dayLabelFor(data.nextDue, data.today)}`
 		: ''}
 </p>
 
@@ -32,9 +41,13 @@
 		again.
 	</p>
 {/if}
-{#if form && 'saved' in form}
+{#if form && 'saved' in form && form.touched}
 	<p class="mb-4 rounded-control bg-good-tint px-3 py-2 text-sm text-good" role="status">
-		Bill saved. Plans you haven't checked off were updated too.
+		{describeBillSaved(form.touched, data.today)}
+	</p>
+{:else if form && 'ended' in form}
+	<p class="mb-4 rounded-control bg-good-tint px-3 py-2 text-sm text-good" role="status">
+		Bill stopped. Nothing is due after today.
 	</p>
 {/if}
 
@@ -49,8 +62,8 @@
 
 <div class="mt-4 flex flex-wrap gap-2">
 	{#if !data.ended}
-		<form method="POST" action="?/end" use:enhance>
-			<button class="btn-secondary">End this bill today</button>
+		<form method="POST" action="?/end" use:enhance={confirmStop}>
+			<button class="btn-secondary">Stop this bill</button>
 		</form>
 	{/if}
 	<form method="POST" action="?/delete" use:enhance={confirmDelete}>

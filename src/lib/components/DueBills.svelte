@@ -5,10 +5,13 @@
 	import { dayLabelFor } from '$lib/planner/describe';
 	import type { BillOccurrence } from '$lib/server/repo/bills';
 	import type { LineDetail } from '$lib/server/repo/paychecks';
+	import type { BillAddedText } from '$lib/planner/describe';
+	import BillAddedStatus from './BillAddedStatus.svelte';
 	import Money from './Money.svelte';
 	import PlanItemRow from './PlanItemRow.svelte';
+	import QuickBillForm from './QuickBillForm.svelte';
 	import { notSaved, refresh } from './save-in-place';
-	import type { GapBill, RowDrafts } from './types';
+	import type { CategoryGroupOption, GapBill, RowDrafts } from './types';
 
 	let {
 		today,
@@ -20,7 +23,9 @@
 		plan = null,
 		gap = [],
 		currentPlan = null,
-		collapseAfter = null
+		collapseAfter = null,
+		billForm = null,
+		draftWindow = null
 	}: {
 		today: string;
 		/** The next payday: bills due before it belong to this paycheck. */
@@ -44,6 +49,20 @@
 		currentPlan?: { id: string; date: string } | null;
 		/** Show this many rows, then "and 2 more, $X" (the draft, so its button stays in view). */
 		collapseAfter?: number | null;
+		/**
+		 * "Add a bill or subscription" opens the bill form here (posting `?/addBill`); `added` is the
+		 * page's result of the last one. Without it the control is a link to /bills.
+		 */
+		billForm?: {
+			action: string;
+			accounts: { id: string; name: string; type: string; archived?: boolean }[];
+			groups: CategoryGroupOption[];
+			defaultAccountId: string | null;
+			added: BillAddedText | null;
+			error: string | null;
+		} | null;
+		/** The draft's window, for the "before your next payday" sentence after adding a bill. */
+		draftWindow?: { date: string; nextDate: string } | null;
 	} = $props();
 
 	const uid = $props.id();
@@ -87,6 +106,10 @@
 		amountMinor !== null && setAsideMinor > amountMinor ? setAsideMinor - amountMinor : 0
 	);
 	const amber = $derived(entries.length > 0 || gap.length > 0 || shortBy > 0);
+
+	/** The bill form, open in place (and kept open while the page reports a refused add). */
+	let formOpen = $state(false);
+	const showForm = $derived(formOpen || !!billForm?.error);
 
 	/** "Add it" on its way, by bill occurrence: a second tap is ignored rather than refused. */
 	let adding = $state<string[]>([]);
@@ -222,8 +245,40 @@
 		{/if}
 	{/if}
 
-	<a
-		class="mt-3 inline-flex min-h-9 items-center text-sm font-bold {amber ? 'underline' : 'link'}"
-		href="/bills">Add a bill or subscription</a
-	>
+	{#if billForm}
+		<button
+			type="button"
+			class="mt-3 inline-flex min-h-9 items-center text-sm font-bold {amber ? 'underline' : 'link'}"
+			aria-expanded={showForm}
+			onclick={() => (formOpen = !showForm)}>Add a bill or subscription</button
+		>
+		{#if showForm}
+			<div class="mt-2 rounded-row border border-hairline bg-surface p-3 text-ink">
+				<QuickBillForm
+					accounts={billForm.accounts}
+					groups={billForm.groups}
+					defaultAccountId={billForm.defaultAccountId}
+					action={billForm.action}
+					{today}
+					error={billForm.error}
+					suggest={!hasAnyBills}
+					nested
+					autofocus
+					onsaved={() => (formOpen = false)}
+				/>
+			</div>
+		{:else if billForm.added}
+			<BillAddedStatus
+				class="mt-1 {amber ? '' : 'text-good'}"
+				added={billForm.added}
+				{today}
+				draft={draftWindow}
+			/>
+		{/if}
+	{:else}
+		<a
+			class="mt-3 inline-flex min-h-9 items-center text-sm font-bold {amber ? 'underline' : 'link'}"
+			href="/bills">Add a bill or subscription</a
+		>
+	{/if}
 </section>

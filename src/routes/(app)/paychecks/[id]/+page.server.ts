@@ -4,7 +4,11 @@ import { loadBillFormOptions, requireUserId } from '$lib/server/page-helpers';
 import { paycheckActions } from '$lib/server/paycheck-actions';
 import { listBills } from '$lib/server/repo/bills';
 import { gapBill } from '$lib/server/repo/home';
-import { billsDueBeforePayday, getPaycheck } from '$lib/server/repo/paychecks';
+import {
+	billsDueBeforePayday,
+	defaultDepositAccountId,
+	getPaycheck
+} from '$lib/server/repo/paychecks';
 import { error } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -25,6 +29,7 @@ export const load: PageServerLoad = ({ locals, params }) => {
 		dueBeforePayday:
 			paycheck.date > now ? billsDueBeforePayday(db, userId, now, paycheck.date).map(gapBill) : [],
 		hasAnyBills: listBills(db, userId, { asOf: now }).length > 0,
+		defaultAccountId: defaultDepositAccountId(db, userId),
 		...loadBillFormOptions(userId, keep)
 	};
 };

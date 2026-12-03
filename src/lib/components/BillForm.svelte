@@ -109,7 +109,7 @@
 			<label class="label" for={id('frequency')}>How often</label>
 			<select class="input" id={id('frequency')} name="frequency" bind:value={frequency}>
 				<option value="monthly">Monthly</option>
-				<option value="every_n_weeks">Every N weeks</option>
+				<option value="every_n_weeks">Every few weeks</option>
 				<option value="yearly">Yearly</option>
 				<option value="once">One time</option>
 			</select>
@@ -215,14 +215,18 @@
 			<label class="label" for={id('category')}>Category</label>
 			<CategorySelect {groups} id={id('category')} name="categoryId" bind:value={categoryId} />
 		</div>
-		<div class="@lg:col-span-2">
-			<label class="label" for={id('payto')}>Pays off</label>
-			<select class="input" id={id('payto')} name="payToAccountId" bind:value={payToAccountId}>
-				<option value="">— none —</option>
-				{#each debtAccounts as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
-			</select>
-			<p class="mt-1 text-xs text-muted">Pick a card or loan if this bill is a payment toward it</p>
-		</div>
+		{#if debtAccounts.length}
+			<div class="@lg:col-span-2">
+				<label class="label" for={id('payto')}>Pays off</label>
+				<select class="input" id={id('payto')} name="payToAccountId" bind:value={payToAccountId}>
+					<option value="">— none —</option>
+					{#each debtAccounts as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
+				</select>
+				<p class="mt-1 text-xs text-muted">
+					Pick a card or loan if this bill is a payment toward it
+				</p>
+			</div>
+		{/if}
 
 		<div class="@lg:col-span-2 @lg:text-right">
 			<button class="btn w-full @lg:w-auto">{submitLabel}</button>

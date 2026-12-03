@@ -4,7 +4,13 @@
 	import { page } from '$app/state';
 	import { centsToInput, formatMoney, parseMoney } from '$lib/money';
 	import { addDays, isDate } from '$lib/month';
-	import { dayLabelFor, describeSaved, paydayHeadline, planHeadline } from '$lib/planner/describe';
+	import {
+		dayLabelFor,
+		describeSaved,
+		paydayHeadline,
+		planHeadline,
+		type BillAddedText
+	} from '$lib/planner/describe';
 	import { planSplit } from '$lib/planner/plan-math';
 	import type { LineDetail } from '$lib/server/repo/paychecks';
 	import { tick, untrack, type Snippet } from 'svelte';
@@ -14,7 +20,7 @@
 	import PlanItemRow from './PlanItemRow.svelte';
 	import { notSaved, revealAboveTabBar } from './save-in-place';
 	import SummaryBar from './SummaryBar.svelte';
-	import type { HomeLead, RowDrafts } from './types';
+	import type { CategoryGroupOption, HomeLead, RowDrafts } from './types';
 
 	type MovedBill = { label: string; dueDate: string };
 	type Moved = { removed: MovedBill[]; added: MovedBill[] };
@@ -25,6 +31,8 @@
 		hasAnyBills,
 		hasSchedule = true,
 		accounts = [],
+		groups = [],
+		defaultAccountId = null,
 		back = null,
 		form = null,
 		aside
@@ -33,12 +41,24 @@
 		today: string;
 		hasAnyBills: boolean;
 		hasSchedule?: boolean;
-		/** The person's accounts, for the "Add to plan" chips. */
+		/** The person's accounts, for the "Add to plan" chips and the bill form. */
 		accounts?: { id: string; name: string; type: string; archived?: boolean }[];
+		/** Spending categories, for the bill form's "More options". */
+		groups?: CategoryGroupOption[];
+		/** The account a new bill is paid from unless another is picked. */
+		defaultAccountId?: string | null;
 		/** A link above the sheet ("‹ Back", "← All paychecks"). */
 		back?: { href: string; label: string } | null;
 		/** The page's action result. */
-		form?: { error?: string; saved?: boolean; moved?: Moved; lineId?: string } | null;
+		form?: {
+			error?: string;
+			saved?: boolean;
+			moved?: Moved;
+			lineId?: string;
+			/** The refusal came from the bill form. */
+			bill?: boolean;
+			billAdded?: BillAddedText;
+		} | null;
 		/** The right-hand column on desktop, after the sheet on a phone (other paychecks, etc.). */
 		aside?: Snippet;
 	} = $props();
@@ -177,6 +197,20 @@
 	let editError = $state('');
 	/** The payday as typed, so "Next payday" can't be set on or before it. */
 	let editDate = $derived(plan?.date ?? '');
+
+	/** "Add a bill or subscription" in the bills card, on a draft and on a plan. */
+	const billForm = $derived({
+		// A `/?plan=` draft keeps its payday when the page reloads without JavaScript.
+		action:
+			lead.kind === 'draft' && !lead.offered
+				? `?/addBill&${new URLSearchParams({ plan: date, next: nextDate })}`
+				: '?/addBill',
+		accounts,
+		groups,
+		defaultAccountId,
+		added: form?.billAdded ?? null,
+		error: form?.bill ? (form.error ?? null) : null
+	});
 </script>
 
 <!-- The pinned bar is a direct child of the element spanning the whole sheet, so it stays pinned
@@ -240,7 +274,9 @@
 				</div>
 			{/if}
 
-			{#if form?.error && !form.lineId}<p class="error" role="alert">{form.error}</p>{/if}
+			{#if form?.error && !form.lineId && !form.bill}
+				<p class="error" role="alert">{form.error}</p>
+			{/if}
 
 			{#if plan && lead.kind === 'plan'}
 				{#if mode === 'check'}
@@ -255,6 +291,7 @@
 						setAsideMinor={split.bills}
 						plan={{ id: plan.id, date: plan.date, lines: plan.lines, rows }}
 						gap={lead.dueBeforePayday}
+						{billForm}
 					/>
 
 					<section class="card" aria-labelledby="your-plan-{uid}">
@@ -324,6 +361,8 @@
 					gap={lead.offered ? draft.dueBeforePayday : []}
 					currentPlan={lead.currentPlan}
 					collapseAfter={3}
+					{billForm}
+					draftWindow={{ date: draft.date, nextDate: draft.nextDate }}
 				/>
 
 				<form

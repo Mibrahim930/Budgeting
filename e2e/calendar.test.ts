@@ -27,16 +27,15 @@ test('a charge added on the calendar lands in the open plan', async ({ page }) =
 	await expect(agenda).toContainText('Wed, Jan 16');
 	await expect(agenda).toContainText('Nothing due');
 
-	await agenda.getByRole('button', { name: 'Add a charge on this day' }).click();
-	await expect(agenda.getByLabel('How often')).toHaveValue('monthly');
-	await expect(agenda.getByLabel('Day of month')).toHaveValue('16');
-	await expect(agenda.getByLabel('First due date')).toHaveValue('2030-01-16');
-	await agenda.getByLabel('Bill name').fill('Gym');
-	await agenda.getByLabel('Amount').fill('100');
-	await agenda.getByRole('button', { name: 'Add charge' }).click();
+	await agenda.getByRole('button', { name: 'Add a bill on this day' }).click();
+	await expect(agenda.getByRole('radio', { name: 'Every month' })).toBeChecked();
+	await expect(agenda.getByLabel('Next charge')).toHaveValue('2030-01-16');
+	await agenda.getByLabel('Name', { exact: true }).fill('Gym');
+	await agenda.getByLabel('Amount', { exact: true }).fill('100');
+	await agenda.getByRole('button', { name: 'Add bill' }).click();
 
 	await expect(page).toHaveURL(/month=2030-01&day=2030-01-16&added=/);
-	await expect(page.getByRole('status')).toContainText('Added to the Thu, Jan 3 plan');
+	await expect(page.getByRole('status')).toContainText('Added to your Thu, Jan 3, 2030 plan');
 	const jan16 = page.getByTestId('day-2030-01-16');
 	await expect(jan16.locator('[data-status="planned"]')).toHaveCount(1);
 	await expect(page.getByTestId('day-2030-01-09').locator('[data-status="paid"]')).toHaveCount(1);

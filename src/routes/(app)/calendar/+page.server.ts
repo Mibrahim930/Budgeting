@@ -1,10 +1,10 @@
 import { currentMonth, isDate, isMonth, monthOf, today } from '$lib/month';
+import { addBillFromForm } from '$lib/server/bill-actions';
 import { getDb } from '$lib/server/db/client';
-import { parseBillForm } from '$lib/server/forms';
 import { loadBillFormOptions, requireUserId } from '$lib/server/page-helpers';
-import { createBillAndPlan } from '$lib/server/repo/bills';
+import { listBills } from '$lib/server/repo/bills';
 import { calendarMonth } from '$lib/server/repo/calendar';
-import { getPaycheckRow } from '$lib/server/repo/paychecks';
+import { defaultDepositAccountId, getPaycheckRow } from '$lib/server/repo/paychecks';
 import { ValidationError } from '$lib/server/repo/transactions';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
@@ -30,22 +30,25 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		addedTo,
 		addedId: addedTo ? addedId : null,
 		calendar: calendarMonth(db, userId, month),
+		hasAnyBills: listBills(db, userId, { asOf: todayDate }).length > 0,
+		defaultAccountId: defaultDepositAccountId(db, userId),
 		...loadBillFormOptions(userId)
 	};
 };
 
 export const actions: Actions = {
+	/** "Add a bill on this day": back to that day, naming the plan it joined (`added=none` if none). */
 	create: async ({ locals, request }) => {
 		const userId = requireUserId(locals);
 		const f = await request.formData();
 		let target: string;
 		try {
-			const input = parseBillForm(f);
-			const { added } = createBillAndPlan(getDb(), userId, input);
+			const startDate = String(f.get('startDate') ?? '');
+			const { plans } = addBillFromForm(getDb(), userId, f, today());
 			const params = new URLSearchParams({
-				month: monthOf(input.startDate),
-				day: input.startDate,
-				added: added[0]?.paycheckId ?? 'none'
+				month: monthOf(startDate),
+				day: startDate,
+				added: plans[0]?.paycheckId ?? 'none'
 			});
 			target = `/calendar?${params}`;
 		} catch (e) {

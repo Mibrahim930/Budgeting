@@ -23,27 +23,27 @@ test('bills are added, listed with their next due date, and edited', async ({ pa
 	await signIn(page);
 	await page.getByRole('link', { name: 'Bills', exact: true }).click();
 	await expect(page).toHaveURL(/\/bills$/);
-	await expect(page.getByRole('heading', { name: 'Bills' })).toBeVisible();
-	await expect(page.getByText('suggested automatically')).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Bills & subscriptions' })).toBeVisible();
+	await expect(page.getByText('Before each payday')).toBeVisible();
 
+	// Three fields and a repeat (monthly by default); the account is the one the pay goes into.
+	await page.getByRole('button', { name: 'Add a bill or subscription' }).click();
+	await page.getByLabel('Name', { exact: true }).fill('Rent');
+	await page.getByLabel('Amount', { exact: true }).fill('1200');
+	await page.getByLabel('Next charge').fill('2030-01-01');
 	await page.getByRole('button', { name: 'Add bill' }).click();
-	await page.getByLabel('Bill name').fill('Rent');
-	await page.getByLabel('Amount').fill('1200');
-	await page.getByLabel('How often').selectOption('monthly');
-	await page.getByLabel('Day of month').fill('1');
-	await page.getByLabel('Paid from').selectOption({ label: 'Main checking' });
-	await page.getByRole('button', { name: 'Add bill' }).last().click();
+	await expect(page.getByRole('status')).toContainText('Rent added');
 	await expect(billRow(page, 'Rent')).toBeVisible();
 
-	await page.getByRole('button', { name: 'Add bill' }).click();
-	await page.getByLabel('Bill name').fill('Netflix');
-	await page.getByLabel('Amount').fill('15.49');
-	await page.getByLabel('How often').selectOption('monthly');
-	await page.getByLabel('Day of month').fill('9');
-	await page.getByLabel('Paid from').selectOption({ label: 'Main checking' });
+	// The form stays open for the next one.
+	await page.getByLabel('Name', { exact: true }).fill('Netflix');
+	await page.getByLabel('Amount', { exact: true }).fill('15.49');
+	await page.getByLabel('Next charge').fill('2030-01-09');
+	await page.getByText('More options').click();
 	await page.getByLabel('Category').selectOption({ label: 'Subscriptions' });
 	await expect(page.getByLabel('Pays off')).toHaveValue('');
-	await page.getByRole('button', { name: 'Add bill' }).last().click();
+	await page.getByRole('button', { name: 'Add bill' }).click();
+	await expect(page.getByRole('status')).toContainText('Netflix added');
 
 	const rent = billRow(page, 'Rent');
 	const netflix = billRow(page, 'Netflix');
@@ -70,17 +70,18 @@ test('bills are added, listed with their next due date, and edited', async ({ pa
 	await expect(billRow(page, 'Netflix')).toContainText('$15.99');
 	await expect(billRow(page, 'Rent')).toContainText('$1,200.00');
 
-	// Cancelling a delete keeps the bill, from the list and from its page.
-	page.on('dialog', (d) => d.dismiss());
-	await page.getByRole('button', { name: 'Delete Netflix' }).click();
-	await page.reload();
-	await expect(billRow(page, 'Netflix')).toBeVisible();
+	// Bill rows no longer carry End or Delete; stopping and deleting live on the bill's page.
+	await expect(page.getByRole('list', { name: 'Active bills' }).getByRole('button')).toHaveCount(0);
 
-	// Back to the §2.3 price, which part 2's dollar figures rely on.
+	// Cancelling a stop or a delete keeps the bill.
+	page.on('dialog', (d) => d.dismiss());
 	await billRow(page, 'Netflix').getByRole('link').click();
+	await page.getByRole('button', { name: 'Stop this bill' }).click();
 	await page.getByRole('button', { name: 'Delete bill' }).click();
 	await page.reload();
 	await expect(page.getByRole('heading', { name: 'Netflix' })).toBeVisible();
+	await expect(page.getByText('This bill has ended')).toHaveCount(0);
+	// Back to the §2.3 price, which part 2's dollar figures rely on.
 	await page.getByLabel('Amount').fill('15.49');
 	await page.getByRole('button', { name: 'Save bill' }).click();
 	await expect(page.getByText('Bill saved')).toBeVisible();
@@ -444,8 +445,8 @@ test("the admin cannot see the friend's bills or plans, and sets up a pay schedu
 	await expect(page).toHaveURL(/\/$/);
 
 	await page.goto('/bills');
-	await expect(page.getByRole('heading', { name: 'Bills' })).toBeVisible();
-	await expect(page.getByText('suggested automatically')).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Bills & subscriptions' })).toBeVisible();
+	await expect(page.getByText('Before each payday')).toBeVisible();
 	// Case-sensitive: the page's own help text mentions "rent".
 	await expect(page.locator('main')).not.toContainText(/\bRent\b|Netflix/);
 	await expect(page.getByRole('list', { name: 'Active bills' }).getByRole('listitem')).toHaveCount(
@@ -491,13 +492,13 @@ test('with five bills due, the draft collapses them and keeps its button above t
 			.join('-');
 	};
 	await page.goto('/bills');
+	await page.getByRole('button', { name: 'Add a bill or subscription' }).click();
 	for (const [i, name] of ['Water', 'Power', 'Phone', 'Internet', 'Gym'].entries()) {
+		await page.getByLabel('Name', { exact: true }).fill(name);
+		await page.getByLabel('Amount', { exact: true }).fill(`${10 + i}`);
+		await page.getByLabel('Next charge').fill(day(i + 1));
+		await page.getByRole('radio', { name: 'Just once' }).check();
 		await page.getByRole('button', { name: 'Add bill' }).click();
-		await page.getByLabel('Bill name').fill(name);
-		await page.getByLabel('Amount').fill(`${10 + i}`);
-		await page.getByLabel('How often').selectOption('once');
-		await page.getByLabel('Due date').fill(day(i + 1));
-		await page.getByRole('button', { name: 'Add bill' }).last().click();
 		await expect(billRow(page, name)).toBeVisible();
 	}
 

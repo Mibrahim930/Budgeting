@@ -37,6 +37,8 @@
 			hasAnyBills={data.hasAnyBills}
 			hasSchedule={!!data.schedule}
 			accounts={data.lineAccounts}
+			groups={data.groups}
+			defaultAccountId={data.defaultAccountId}
 			back={asked ? { href: '/', label: '‹ Back' } : null}
 			{form}
 		>

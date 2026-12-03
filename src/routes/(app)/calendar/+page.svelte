@@ -1,10 +1,11 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import BillForm from '$lib/components/BillForm.svelte';
 	import Money from '$lib/components/Money.svelte';
+	import QuickBillForm from '$lib/components/QuickBillForm.svelte';
 	import StatusPill from '$lib/components/StatusPill.svelte';
 	import { addDays, addMonths, dateParts, daysInMonth, monthLabel, weekdayOf } from '$lib/month';
-	import { dateLabel, dayLabel } from '$lib/planner/describe';
+	import { formatMoney } from '$lib/money';
+	import { dateLabel, dayLabelFor } from '$lib/planner/describe';
 	import type { ChargeStatus } from '$lib/server/repo/calendar';
 
 	let { data, form } = $props();
@@ -25,9 +26,16 @@
 		for (const c of cal.charges) (map[c.dueDate] ??= []).push(c);
 		return map;
 	});
+	/** Dated plan items that are not bills ("Mom's birthday gift"), by day. */
+	const itemsOn = $derived.by(() => {
+		const map: Record<string, typeof cal.items> = {};
+		for (const i of cal.items) (map[i.dueDate] ??= []).push(i);
+		return map;
+	});
 	const paydaySet = $derived(new Set([...cal.paydays, ...cal.paychecks.map((p) => p.date)]));
 
 	const selectedCharges = $derived(chargesOn[data.day] ?? []);
+	const selectedItems = $derived(itemsOn[data.day] ?? []);
 	const selectedPaychecks = $derived(cal.paychecks.filter((p) => p.date === data.day));
 	const predictedPayday = $derived(
 		cal.paydays.includes(data.day) && selectedPaychecks.length === 0
@@ -59,7 +67,7 @@
 				<Money cents={cal.totals.dueMinor} /> due this month ·
 				<a href="/bills" class="link">All bills</a>
 			{:else}
-				No charges due this month · <a href="/bills" class="link">All bills</a>
+				No bills due this month · <a href="/bills" class="link">All bills</a>
 			{/if}
 		</p>
 		<h1 class="display">Calendar</h1>
@@ -74,8 +82,8 @@
 
 {#if data.addedTo}
 	<p class="mb-4 rounded-card bg-good-tint px-4 py-3 text-sm font-semibold text-good" role="status">
-		Added to the {dayLabel(data.addedTo)} plan.
-		<a href="/paychecks/{data.addedId}" class="font-extrabold underline">Open plan</a>
+		Added to your {dayLabelFor(data.addedTo, data.today)} plan.
+		<a href="/paychecks/{data.addedId}" class="font-extrabold underline">See plan</a>
 	</p>
 {/if}
 
@@ -110,6 +118,7 @@
 			{#each { length: blanks }, i (i)}<div></div>{/each}
 			{#each days as day (day)}
 				{@const items = chargesOn[day] ?? []}
+				{@const planned = itemsOn[day] ?? []}
 				{@const selected = day === data.day}
 				{@const payday = paydaySet.has(day)}
 				<button
@@ -134,7 +143,9 @@
 							class="text-[8px] leading-none font-extrabold tracking-wider">PAY</span
 						>
 					{/if}
-					{#if items.length}
+					{#if items.length || planned.length}
+						{@const room = Math.max(0, 3 - items.length)}
+						{@const extra = Math.max(0, items.length - 3) + Math.max(0, planned.length - room)}
 						<span class="flex items-center gap-0.5">
 							{#each items.slice(0, 3) as c (c.billId)}
 								<span
@@ -143,11 +154,18 @@
 									title={c.name}
 								></span>
 							{/each}
-							{#if items.length > 3}
+							{#each planned.slice(0, room) as i (i.lineId)}
+								<span
+									class="h-1.5 w-1.5 rounded-full {selected ? 'bg-white' : 'bg-accent'}"
+									data-item
+									title={i.label}
+								></span>
+							{/each}
+							{#if extra}
 								<span
 									class="text-[9px] leading-none font-extrabold {selected
 										? 'text-white'
-										: 'text-muted'}">+{items.length - 3}</span
+										: 'text-muted'}">+{extra}</span
 								>
 							{/if}
 						</span>
@@ -177,9 +195,9 @@
 
 	<section class="card" aria-label="Selected day">
 		<h2 class="mb-2 text-xs font-extrabold text-muted">
-			{dayLabel(data.day)}
+			{dayLabelFor(data.day, data.today)}
 		</h2>
-		{#if selectedCharges.length || selectedPaychecks.length || predictedPayday}
+		{#if selectedCharges.length || selectedItems.length || selectedPaychecks.length || predictedPayday}
 			<ul class="divide-y divide-hairline">
 				{#each selectedPaychecks as p (p.id)}
 					<li class="flex items-center gap-3 py-3">
@@ -222,6 +240,17 @@
 						</span>
 					</li>
 				{/each}
+				{#each selectedItems as i (i.lineId)}
+					<li class="flex items-center gap-3 py-3">
+						<span class="min-w-0 grow font-extrabold break-words">
+							{i.label} · {formatMoney(i.amountMinor)}
+						</span>
+						<a
+							href="/paychecks/{i.paycheckId}"
+							class="pill shrink-0 bg-accent-tint text-accent hover:underline">In your plan</a
+						>
+					</li>
+				{/each}
 			</ul>
 		{:else}
 			<p class="text-sm text-muted">Nothing due</p>
@@ -232,24 +261,23 @@
 			aria-expanded={showForm || !!form?.error}
 			onclick={() => (showForm = !showForm)}
 		>
-			Add a charge on this day
+			Add a bill on this day
 		</button>
 		{#if showForm || form?.error}
 			<div class="mt-3">
 				{#key data.day}
-					<BillForm
+					<QuickBillForm
 						accounts={data.accounts}
 						groups={data.groups}
+						defaultAccountId={data.defaultAccountId}
 						action="?/create"
-						submitLabel="Add charge"
+						today={data.today}
+						initialDate={data.day}
 						error={form?.error}
-						initial={{
-							startDate: data.day,
-							frequency: 'monthly',
-							dayOfMonth: dateParts(data.day).d
-						}}
+						suggest={!data.hasAnyBills}
 						onsaved={() => (showForm = false)}
 						nested
+						autofocus
 					/>
 				{/key}
 			</div>

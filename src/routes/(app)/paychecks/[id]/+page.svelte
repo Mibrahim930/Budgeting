@@ -13,6 +13,8 @@
 		today={data.today}
 		hasAnyBills={data.hasAnyBills}
 		accounts={data.accounts}
+		groups={data.groups}
+		defaultAccountId={data.defaultAccountId}
 		back={{ href: '/paychecks', label: '← All paychecks' }}
 		{form}
 	>

@@ -5,6 +5,7 @@ import { loadBillFormOptions, requireUserId } from '$lib/server/page-helpers';
 import { paycheckActions } from '$lib/server/paycheck-actions';
 import { homeSheet } from '$lib/server/repo/home';
 import { getPaySchedule } from '$lib/server/repo/pay-schedule';
+import { defaultDepositAccountId } from '$lib/server/repo/paychecks';
 import { redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -31,8 +32,10 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		today: now,
 		schedule: getPaySchedule(db, userId) ?? null,
 		...sheet,
-		// Accounts for the "Add to plan" chips (no category is asked while planning).
-		lineAccounts: options.accounts
+		// Accounts for the "Add to plan" chips (no category is asked while planning) and the bill form.
+		lineAccounts: options.accounts,
+		groups: options.groups,
+		defaultAccountId: defaultDepositAccountId(db, userId)
 	};
 };
 
