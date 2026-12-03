@@ -4,7 +4,7 @@ import type { Db } from '../db/client';
 import { paycheckLine, txn } from '../db/schema';
 import { importTransactions } from '../import/importer';
 import { completeOnboarding } from '../onboarding';
-import { makeUser, setupTest } from '../testing/setup';
+import { makeUser, pinToday, setupTest } from '../testing/setup';
 import { createAccount, getAccountWithBalance, listAccounts } from './accounts';
 import { createBill } from './bills';
 import { listCategories } from './categories';
@@ -29,6 +29,8 @@ import {
 	ValidationError,
 	type TxnInput
 } from './transactions';
+
+pinToday();
 
 let db: Db;
 let alice: string;
@@ -163,6 +165,42 @@ describe('suggestLineMatches', () => {
 		expect(matchFor(savings)).toBeUndefined(); // no deposit on the savings side yet
 		const into = synced({ accountId: emergency, date: '2030-01-04', amountMinor: 10000 });
 		expect(matchFor(savings)).toMatchObject({ txnId: out, partnerTxnId: into });
+	});
+
+	it('treats a dated non-bill item’s day as a deadline from payday, not a due date', () => {
+		const dated = addLine(db, alice, p, {
+			kind: 'savings',
+			amountMinor: 50000,
+			toAccountId: emergency,
+			dueDate: '2030-01-10'
+		});
+		// Paid on payday, seven days before the item's day: still looks paid.
+		const onPayday = synced({
+			accountId: checking,
+			date: '2030-01-03',
+			amountMinor: -50000,
+			transferAccountId: emergency
+		});
+		expect(matchFor(dated)).toMatchObject({ txnId: onPayday });
+		// Before payday by more than the window: not offered.
+		db.delete(txn)
+			.where(eq(txn.transferId, getTransaction(db, alice, onPayday)!.transferId!))
+			.run();
+		synced({
+			accountId: checking,
+			date: '2029-12-30',
+			amountMinor: -50000,
+			transferAccountId: emergency
+		});
+		expect(matchFor(dated)).toBeUndefined();
+		// A few days after the item's day still counts, as for a bill.
+		const late = synced({
+			accountId: checking,
+			date: '2030-01-13',
+			amountMinor: -50000,
+			transferAccountId: emergency
+		});
+		expect(matchFor(dated)).toMatchObject({ txnId: late });
 	});
 
 	it('matches an existing transfer whose other leg is on the target account', () => {

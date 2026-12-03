@@ -33,15 +33,40 @@ const action =
 
 /**
  * The account a "Savings" item goes to when none was chosen: the first open savings account other
- * than the paycheck's own, else a new one called `name` (no opening balance).
+ * than the paycheck's own, else a new one (no opening balance).
+ *
+ * The paycheck's own account is skipped on purpose (a deviation from the M1 brief's "first savings
+ * account"): `addLine` refuses a savings item into the account the paycheck is paid into, so a
+ * person paid into their only savings account gets a second one. That new account is called
+ * `name` when one was posted; otherwise 'Savings', or 'Savings 2', 'Savings 3', ... when an account
+ * (open or archived) already has that name.
  */
-function savingsAccountFor(db: Db, userId: string, paycheckId: string, name: string): string {
+function savingsAccountFor(
+	db: Db,
+	userId: string,
+	paycheckId: string,
+	name: string | undefined
+): string {
 	const p = getPaycheckRow(db, userId, paycheckId);
 	if (!p) throw new ValidationError('Paycheck not found');
 	const existing = listAccounts(db, userId).find(
 		(a) => a.type === 'savings' && a.id !== p.accountId
 	);
-	return existing?.id ?? createAccount(db, userId, { name, type: 'savings' });
+	if (existing) return existing.id;
+	return createAccount(db, userId, {
+		name: name ?? defaultSavingsName(db, userId),
+		type: 'savings'
+	});
+}
+
+/** 'Savings', or the first of 'Savings 2', 'Savings 3', ... no account of this user is called. */
+function defaultSavingsName(db: Db, userId: string): string {
+	const taken = new Set(
+		listAccounts(db, userId, { includeArchived: true }).map((a) => a.name.trim().toLowerCase())
+	);
+	let name = 'Savings';
+	for (let n = 2; taken.has(name.toLowerCase()); n++) name = `Savings ${n}`;
+	return name;
 }
 
 /**
@@ -98,7 +123,7 @@ export const paycheckActions = {
 			// The "Savings" chip: use (or create) a savings account in the same transaction.
 			db.transaction((tx) => {
 				const t = tx as unknown as Db;
-				const name = field(form, 'newAccountName') || 'Savings';
+				const name = field(form, 'newAccountName') || undefined;
 				input.toAccountId = savingsAccountFor(t, userId, paycheckId, name);
 				addLine(t, userId, paycheckId, input);
 			});

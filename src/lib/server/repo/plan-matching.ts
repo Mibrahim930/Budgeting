@@ -52,11 +52,28 @@ const isSynced = (t: TxnRow) => SYNCED.includes(t.source);
 const createsTransaction = (l: LineRow) =>
 	l.amountMinor > 0 && !(l.kind === 'spending' && !l.toAccountId);
 
-/** The date a line's money is expected to move: the bill's due date, else payday. */
-const expectedDate = (l: LineRow, p: PaycheckRow) => l.dueDate ?? p.date;
+/** The days a line's money is expected to move, as an inclusive `[from, to]` range. */
+type Expected = { from: string; to: string };
 
-const within = (expected: string, date: string) =>
-	Math.abs(dayDiff(expected, date)) <= MATCH_WINDOW_DAYS;
+/**
+ * A bill item moves on its due date. Any other item moves on payday, or, when it carries a day it
+ * is needed by, at any point from payday through that day (`dueDate` on a non-bill item is a
+ * deadline, not the day the money leaves). Undated non-bill items expect payday.
+ */
+function expectedDates(l: LineRow, p: PaycheckRow): Expected {
+	if (l.kind === 'bill') {
+		const d = l.dueDate ?? p.date;
+		return { from: d, to: d };
+	}
+	if (!l.dueDate) return { from: p.date, to: p.date };
+	return l.dueDate < p.date ? { from: l.dueDate, to: p.date } : { from: p.date, to: l.dueDate };
+}
+
+/** Days from `date` to the nearest day in `e` (0 inside it). */
+const distance = (e: Expected, date: string) =>
+	date < e.from ? dayDiff(date, e.from) : date > e.to ? dayDiff(e.to, date) : 0;
+
+const within = (e: Expected, date: string) => distance(e, date) <= MATCH_WINDOW_DAYS;
 
 /**
  * Transactions already tied to some plan: ids referenced by any line or paycheck of this user,
@@ -150,7 +167,13 @@ export function suggestMatches(
 	const p = paycheckRow(db, userId, paycheckId);
 	if (!p) return result;
 	const lines = plannedLines(db, userId, paycheckId).filter(createsTransaction);
-	const dates = [p.date, ...lines.map((l) => expectedDate(l, p))].sort();
+	const dates = [
+		p.date,
+		...lines.flatMap((l) => {
+			const e = expectedDates(l, p);
+			return [e.from, e.to];
+		})
+	].sort();
 	const pool = candidates(
 		db,
 		userId,
@@ -164,7 +187,7 @@ export function suggestMatches(
 	type Option = { line: LineRow; txn: Candidate; partnerId?: string; dist: number };
 	const options: Option[] = [];
 	for (const line of lines) {
-		const expected = expectedDate(line, p);
+		const expected = expectedDates(line, p);
 		const from = line.fromAccountId ?? p.accountId;
 		const outflows = free.filter(
 			(t) =>
@@ -174,7 +197,7 @@ export function suggestMatches(
 				within(expected, t.date)
 		);
 		for (const t of outflows) {
-			const dist = Math.abs(dayDiff(expected, t.date));
+			const dist = distance(expected, t.date);
 			if (!line.toAccountId) {
 				if (!t.transferId) options.push({ line, txn: t, dist });
 			} else if (t.transferId) {
@@ -230,7 +253,7 @@ export function suggestMatches(
 					!t.transferId &&
 					!t.isParent &&
 					(!t.categoryId || incomeCats.has(t.categoryId)) &&
-					within(p.date, t.date)
+					within({ from: p.date, to: p.date }, t.date)
 			)
 			.sort((a, b) => Math.abs(dayDiff(p.date, a.date)) - Math.abs(dayDiff(p.date, b.date)))[0];
 		if (deposit) {

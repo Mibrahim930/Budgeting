@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client';
-import { makeUser, setupTest } from '../testing/setup';
+import { makeUser, pinToday, setupTest } from '../testing/setup';
 import { createAccount } from './accounts';
 import {
 	billsDueBetween,
@@ -15,6 +15,8 @@ import {
 import { listCategories } from './categories';
 import { addLine, confirmLine, createPaycheck, getLine, getPaycheck } from './paychecks';
 import { ValidationError } from './transactions';
+
+pinToday();
 
 let db: Db;
 let user: string;

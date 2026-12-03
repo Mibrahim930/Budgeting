@@ -6,7 +6,9 @@ import { paycheckActions } from './paycheck-actions';
 import { createAccount, getAccountWithBalance, listAccounts } from './repo/accounts';
 import { createInvite } from './repo/invites';
 import { createPaycheck, getPaycheck } from './repo/paychecks';
-import { makeUser } from './testing/setup';
+import { makeUser, pinToday } from './testing/setup';
+
+pinToday();
 
 let userId: string;
 let checking: string;
@@ -145,4 +147,48 @@ it('creates one Savings account for a savings item without an account, then reus
 	await post('addLine', { paycheckId, kind: 'savings', amount: '1' });
 	expect(listAccounts(db, userId).filter((a) => a.type === 'savings')).toHaveLength(1);
 	expect(getPaycheck(db, userId, paycheckId)!.lines.at(-1)?.toAccountId).toBe(savings);
+});
+
+it('never sends a savings item back into the savings account the paycheck is paid into', async () => {
+	const db = getDb();
+	const other = await makeUser(
+		db,
+		createAuth(db, { withSvelteKitCookies: false }),
+		createInvite(db, userId).code
+	);
+	// Paid straight into their only savings account, which is called 'Savings'.
+	const paidInto = createAccount(db, other, { name: 'Savings', type: 'savings' });
+	const plan = createPaycheck(db, other, {
+		date: '2030-01-03',
+		amountMinor: 100000,
+		accountId: paidInto
+	});
+	const postAs = (fields: Record<string, string>) => {
+		const body = new FormData();
+		for (const [k, v] of Object.entries(fields)) body.append(k, v);
+		return paycheckActions.addLine({
+			locals: { user: { id: other } },
+			request: new Request('http://test/', { method: 'POST', body })
+		} as unknown as RequestEvent);
+	};
+
+	expect(await postAs({ paycheckId: plan, kind: 'savings', amount: '50' })).toEqual({
+		added: true
+	});
+	const created = listAccounts(db, other).filter((a) => a.id !== paidInto);
+	// A second savings account, with a name that tells the two apart.
+	expect(created.map((a) => [a.name, a.type])).toEqual([['Savings 2', 'savings']]);
+	expect(getPaycheck(db, other, plan)!.lines.map((l) => l.toAccountId)).toEqual([created[0].id]);
+	// The next one reuses it rather than making a third.
+	await postAs({ paycheckId: plan, kind: 'savings', amount: '5' });
+	expect(listAccounts(db, other)).toHaveLength(2);
+	// A plan paid into the new one sends its savings to the first, and creates nothing.
+	const plan2 = createPaycheck(db, other, {
+		date: '2030-01-17',
+		amountMinor: 100000,
+		accountId: created[0].id
+	});
+	await postAs({ paycheckId: plan2, kind: 'savings', amount: '5', newAccountName: 'Rainy day' });
+	expect(listAccounts(db, other)).toHaveLength(2);
+	expect(getPaycheck(db, other, plan2)!.lines[0].toAccountId).toBe(paidInto);
 });

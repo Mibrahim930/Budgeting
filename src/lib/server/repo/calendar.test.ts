@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client';
 import { completeOnboarding } from '../onboarding';
-import { makeUser, setupTest } from '../testing/setup';
+import { makeUser, pinToday, setupTest } from '../testing/setup';
 import { createBill } from './bills';
 import { calendarMonth } from './calendar';
 import { createInvite } from './invites';
 import { confirmLine, createPaycheck, getPaycheck } from './paychecks';
 import { ValidationError } from './transactions';
+
+pinToday();
 
 let db: Db;
 let alice: string;

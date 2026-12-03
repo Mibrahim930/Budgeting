@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client';
 import { paycheck, paycheckLine, txn } from '../db/schema';
 import { completeOnboarding } from '../onboarding';
-import { makeUser, setupTest } from '../testing/setup';
+import { makeUser, pinToday, setupTest } from '../testing/setup';
 import { createAccount, getAccountWithBalance, listAccounts, reconcileAccount } from './accounts';
 import { billsDueBetween, createBill, getBill, listBills } from './bills';
 import { listCategories } from './categories';
@@ -41,6 +41,8 @@ import {
 	listTransactions,
 	ValidationError
 } from './transactions';
+
+pinToday();
 
 let db: Db;
 let alice: string;
@@ -501,6 +503,23 @@ describe('paychecks', () => {
 		expect(updatePaycheck(db, alice, p, { nextDate: '2030-02-14' }).added).toEqual([]);
 		expect(getPaycheck(db, alice, q)!.lines.map((l) => l.dueDate)).toEqual(['2030-02-09']);
 	});
+
+	it('pulls in a bill at the front when the payday moves earlier', () => {
+		const p = newExamplePaycheck();
+		// Paid Tue Dec 31 instead of Fri Jan 3: Rent (Jan 1) is now due inside this plan.
+		expect(updatePaycheck(db, alice, p, { date: '2029-12-31', nextDate: '2030-01-17' })).toEqual({
+			removed: [],
+			added: [{ label: 'Rent', dueDate: '2030-01-01' }]
+		});
+		expect(
+			getPaycheck(db, alice, p)!
+				.lines.filter((l) => l.kind === 'bill')
+				.map((l) => [l.label, l.dueDate])
+		).toEqual([
+			['Netflix', '2030-01-09'],
+			['Rent', '2030-01-01']
+		]);
+	});
 });
 
 describe('which paycheck home shows', () => {
@@ -554,6 +573,15 @@ describe('which paycheck home shows', () => {
 		expect(pickHomeView([nov27], draft('2026-12-04', '2026-12-11'), '2026-12-03')).toEqual({
 			lead: asDraft('2026-12-04', '2026-12-11'),
 			others: [asPlan(nov27)]
+		});
+	});
+
+	it('leads with whichever of the ahead plan and the draft comes first', () => {
+		// Wed Dec 9 with a plan made early for Dec 18 but none for Dec 11: the Dec 11 draft leads.
+		const dec18 = plan('dec18', '2026-12-18', '2026-12-25');
+		expect(pickHomeView([dec18], draft('2026-12-11', '2026-12-18'), '2026-12-09')).toEqual({
+			lead: asDraft('2026-12-11', '2026-12-18'),
+			others: [asPlan(dec18)]
 		});
 	});
 

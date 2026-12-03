@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client';
 import { completeOnboarding } from '../onboarding';
-import { makeUser, setupTest } from '../testing/setup';
+import { makeUser, pinToday, setupTest } from '../testing/setup';
 import { createAccount, listAccounts } from './accounts';
 import {
 	createBill,
@@ -25,6 +25,8 @@ import {
 	removeLine,
 	updateLine
 } from './paychecks';
+
+pinToday();
 
 let db: Db;
 let alice: string;
