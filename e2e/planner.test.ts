@@ -100,6 +100,11 @@ const projectedAfter = (page: Page, account: string) =>
 		.getByRole('row')
 		.filter({ hasText: account })
 		.getByTestId(/^projected-/);
+/** "After this plan" starts closed; open it to read the Now / After table. */
+const openProjection = (page: Page) =>
+	page.locator('summary').filter({ hasText: 'After this plan' }).click();
+/** Checking things off is its own mode, reached only by its switch (it starts on Plan). */
+const checkOff = (page: Page) => page.getByRole('button', { name: /^Check off \d+\/\d+$/ }).click();
 const accountRow = (page: Page, account: string) =>
 	page.getByRole('listitem').filter({ hasText: account });
 
@@ -127,8 +132,9 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	await expect(page.getByTestId('plan')).not.toHaveAttribute('data-paycheck-id', '');
 	paycheckId = (await page.getByTestId('plan').getAttribute('data-paycheck-id'))!;
 	await expect(left(page)).toHaveText('$1,984.51');
-	await expect(page.getByText('due Jan 9 · Subscriptions')).toBeVisible();
-	await expect(due.filter({ hasText: 'Netflix' })).toContainText('In this plan');
+	// In Plan mode a planned bill is a row of the bills card with its own amount field.
+	await expect(due.filter({ hasText: 'Netflix' })).toContainText('Wed, Jan 9');
+	await expect(page.getByLabel('Amount for Netflix')).toHaveValue('15.49');
 	// Rent (Jan 1) is due before this paycheck arrives and in no plan: still listed once planned.
 	await expect(page.getByTestId('due-before-payday')).toContainText('Rent');
 
@@ -189,7 +195,7 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	await page.getByRole('button', { name: 'Delete this plan' }).click();
 	await page.reload();
 	await expect(page.getByTestId('plan')).toHaveAttribute('data-paycheck-id', paycheckId);
-	await expect(due.filter({ hasText: 'Netflix' })).toContainText('In this plan');
+	await expect(page.getByLabel('Amount for Netflix')).toHaveValue('15.49');
 	await expect(left(page)).toHaveText('$1,984.51');
 
 	// A draft lists a bill already in another plan with a link to it.
@@ -199,33 +205,45 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	);
 	await page.goto('/');
 
-	// Savings: added at $90, then corrected to $100 in the checklist.
-	await picker(page).getByRole('button', { name: 'Savings', exact: true }).click();
-	await picker(page).getByLabel('Savings account').selectOption({ label: 'Emergency' });
-	await picker(page).getByLabel('Amount', { exact: true }).fill('90');
-	await picker(page).getByRole('button', { name: 'Add to plan' }).click();
+	// Savings: the account's chip, added at $90, then corrected to $100 in its row.
+	await picker(page).getByRole('button', { name: 'Emergency', exact: true }).click();
+	await picker(page).getByLabel('How much?').fill('90');
+	await picker(page).getByRole('button', { name: 'Add', exact: true }).click();
 	await expect(left(page)).toHaveText('$1,894.51');
 	await expect(page.getByText('to Emergency')).toBeVisible();
 	await page.getByLabel('Amount for Emergency').fill('100');
 	await page.getByLabel('Amount for Emergency').press('Tab');
 	await expect(left(page)).toHaveText('$1,884.51');
 
-	await picker(page).getByRole('button', { name: 'Debt', exact: true }).click();
-	await picker(page).getByLabel('Debt account').selectOption({ label: 'Visa' });
-	await picker(page).getByLabel('Amount', { exact: true }).fill('150');
-	await picker(page).getByRole('button', { name: 'Add to plan' }).click();
+	await picker(page).getByRole('button', { name: 'Visa', exact: true }).click();
+	await picker(page).getByLabel('How much?').fill('150');
+	await picker(page).getByRole('button', { name: 'Add', exact: true }).click();
 	await expect(left(page)).toHaveText('$1,734.51');
 	await expect(page.getByText('Visa payment')).toBeVisible();
 
-	await page.getByRole('button', { name: 'Use $1,734.51 as spending money' }).click();
-	await expect(left(page)).toHaveText('$0.00');
-	await expect(page.getByText('Spending money until next payday: $1,734.51')).toBeVisible();
+	// A one-off item with a day, then removed.
+	await picker(page).getByLabel("What's it for?").fill('Gift');
+	await picker(page).getByLabel('How much?').fill('50');
+	await picker(page).getByRole('button', { name: 'Mon 7', exact: true }).click();
+	await picker(page).getByRole('button', { name: 'Add', exact: true }).click();
+	await expect(page.getByRole('listitem').filter({ hasText: 'Gift' })).toContainText(
+		'by Mon, Jan 7'
+	);
+	await expect(left(page)).toHaveText('$1,684.51');
+	await page.getByRole('button', { name: 'Remove Gift' }).click();
+	await expect(left(page)).toHaveText('$1,734.51');
 
+	// What is not planned is simply left to spend.
+	await expect(page.getByText('Left to spend', { exact: true })).toBeVisible();
+	await expect(left(page)).toHaveText('$1,734.51');
+
+	await openProjection(page);
 	await expect(projectedAfter(page, 'Emergency')).toHaveText('$350.00');
 	await expect(projectedAfter(page, 'Visa')).toHaveText('-$150.00');
 	await expect(projectedAfter(page, 'Main checking')).toHaveText('$2,734.51');
 
 	// Ticking "Paycheck received" records the income.
+	await checkOff(page);
 	await page.getByRole('checkbox', { name: 'Paycheck received', exact: true }).check();
 	await expect(
 		page.getByRole('checkbox', { name: 'Paycheck received', exact: true })
@@ -235,12 +253,19 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	await expectBalances(page, { 'Main checking': '$3,000.00' });
 
 	await page.goto(`/paychecks/${paycheckId}`);
+	await checkOff(page);
 	for (const name of ['Netflix', 'Emergency', 'Visa']) {
 		const box = page.getByRole('checkbox', { name, exact: true });
 		await box.check();
 		await expect(box).toBeChecked();
+		if (name === 'Emergency') {
+			await expect(page.getByRole('status')).toContainText(
+				'Moved $100.00 from Main checking to Emergency'
+			);
+		}
 	}
 	// Projections don't move once the money has really moved.
+	await openProjection(page);
 	await expect(projectedAfter(page, 'Main checking')).toHaveText('$2,734.51');
 	await expectBalances(page, {
 		'Main checking': '$2,734.51',
@@ -254,6 +279,7 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	await expect(netflixRows).toContainText('Subscriptions');
 
 	await page.goto(`/paychecks/${paycheckId}`);
+	await checkOff(page);
 	const savings = page.getByRole('checkbox', { name: 'Emergency', exact: true });
 	await savings.uncheck();
 	await expect(savings).not.toBeChecked();
@@ -261,12 +287,12 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 
 	await page.goto('/');
 	const home = page.getByTestId('home');
-	await expect(home.getByTestId('left-to-allocate')).toHaveText('$0.00');
+	await expect(home.getByTestId('left-to-allocate')).toHaveText('$1,734.51');
 	await expect(home.getByTestId('plan')).toHaveAttribute('data-paycheck-id', paycheckId);
 	await page.goto('/paychecks');
 	await expect(
 		page.getByRole('list', { name: 'All paychecks' }).getByRole('listitem').first()
-	).toContainText('Partly confirmed');
+	).toContainText('In progress');
 });
 
 // Part 3 (M6): another user sees none of this
@@ -373,6 +399,7 @@ test('an imported payment is suggested for its bill and linked without a duplica
 	// Part 3 ended signed in as the admin; this one is the friend's.
 	await signIn(page);
 	await page.goto(`/paychecks/${paycheckId}`);
+	await checkOff(page);
 	const netflix = page.getByRole('checkbox', { name: 'Netflix', exact: true });
 	await netflix.uncheck();
 	await expect(netflix).not.toBeChecked();
@@ -391,6 +418,7 @@ test('an imported payment is suggested for its bill and linked without a duplica
 	await expect(page.getByRole('status')).toContainText('Imported 1 new');
 
 	await page.goto(`/paychecks/${paycheckId}`);
+	await checkOff(page);
 	const row = page
 		.getByRole('list', { name: 'Plan checklist' })
 		.getByRole('listitem')

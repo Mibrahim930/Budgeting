@@ -44,7 +44,7 @@ export function loadBillFormOptions(userId: string, keep: (string | null)[] = []
 	return {
 		accounts: listAccounts(db, userId, { includeArchived: true })
 			.filter((a) => !a.archivedAt || keep.includes(a.id))
-			.map((a) => ({ id: a.id, name: a.name, type: a.type })),
+			.map((a) => ({ id: a.id, name: a.name, type: a.type, archived: !!a.archivedAt })),
 		groups: listCategoryTree(db, userId)
 			.filter((g) => !g.isIncome)
 			.map((g) => ({

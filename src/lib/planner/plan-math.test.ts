@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planTotals, projectBalances, type PlanLine } from './plan-math';
+import { planSplit, planTotals, projectBalances, type PlanLine } from './plan-math';
 
 const line = (l: Partial<PlanLine> & Pick<PlanLine, 'kind' | 'amountMinor'>): PlanLine => ({
 	status: 'planned',
@@ -59,6 +59,56 @@ describe('planTotals', () => {
 		expect(t.doneCount).toBe(1);
 		expect(t.plannedCount).toBe(2);
 		expect(t.allocated).toBe(26549);
+	});
+});
+
+describe('planSplit', () => {
+	it("splits the owner's example into bills, planned and left", () => {
+		const gym = line({ kind: 'bill', amountMinor: 10000 });
+		const toSavings = line({ kind: 'savings', amountMinor: 50000, toAccountId: emergency });
+		const gift = line({ kind: 'spending', amountMinor: 10000 });
+		expect(planSplit({ amountMinor: 100000 }, [gym, toSavings, gift])).toEqual({
+			bills: 10000,
+			planned: 60000,
+			left: 30000
+		});
+	});
+
+	it('leaves the whole paycheck with no items', () => {
+		expect(planSplit({ amountMinor: 100000 }, [])).toEqual({ bills: 0, planned: 0, left: 100000 });
+	});
+
+	it('counts debt payments and done items as planned', () => {
+		const lines: PlanLine[] = [
+			{ ...netflix, status: 'done' },
+			{ ...savings, status: 'done' },
+			debt
+		];
+		const t = planSplit(paycheck, lines);
+		expect(t).toEqual({ bills: 1549, planned: 25000, left: 200000 - 26549 });
+	});
+
+	it('goes negative when the plan is over', () => {
+		expect(
+			planSplit({ amountMinor: 5000 }, [
+				line({ kind: 'bill', amountMinor: 4000 }),
+				line({ kind: 'spending', amountMinor: 6000 })
+			])
+		).toEqual({ bills: 4000, planned: 6000, left: -5000 });
+	});
+
+	it("takes bare kind and amount pairs (the sheet's live drafts)", () => {
+		expect(
+			planSplit({ amountMinor: 100000 }, [
+				{ kind: 'bill', amountMinor: 10000 },
+				{ kind: 'savings', amountMinor: 50000 }
+			]).left
+		).toBe(40000);
+	});
+
+	it('agrees with planTotals on what is left', () => {
+		const lines = [netflix, savings, debt, spending];
+		expect(planSplit(paycheck, lines).left).toBe(planTotals(paycheck, lines).left);
 	});
 });
 

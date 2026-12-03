@@ -34,7 +34,7 @@
 							</span>
 						{/if}
 					</span>
-					<StatusPill status={p.status} />
+					{#if p.status !== 'planned'}<StatusPill status={p.status} />{/if}
 					<span class="w-24 shrink-0 text-right font-bold"><Money cents={p.amountMinor} /></span>
 				</a>
 			</li>

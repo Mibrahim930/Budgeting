@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 // Runs after planner.test.ts (see the `calendar` project in playwright.config.ts). The friend has
-// the 2030-01-03 → 2030-01-17 plan with Netflix ticked (linked), left to allocate $0.00.
+// the 2030-01-03 → 2030-01-17 plan with Netflix ticked (linked) and $1,734.51 left to spend.
 const friend = { email: 'friend@example.test', password: 'friend-password-123' };
 
 test('a charge added on the calendar lands in the open plan', async ({ page }) => {
@@ -52,11 +52,13 @@ test('a charge added on the calendar lands in the open plan', async ({ page }) =
 	await expect(gym).toContainText('Planned');
 
 	await page.goto(planHref!);
+	// Plan mode: the gym is a row of the bills card with its amount.
+	await expect(page.getByLabel('Amount for Gym')).toHaveValue('100.00');
+	await page.getByRole('button', { name: /^Check off \d+\/\d+$/ }).click();
 	const line = page
 		.getByRole('list', { name: 'Plan checklist' })
 		.getByRole('listitem')
 		.filter({ has: page.getByRole('checkbox', { name: 'Gym', exact: true }) });
 	await expect(line).toBeVisible();
-	await expect(page.getByLabel('Amount for Gym')).toHaveValue('100.00');
-	await expect(page.getByTestId('left-to-allocate')).toHaveText('-$100.00');
+	await expect(page.getByTestId('left-to-allocate')).toHaveText('$1,634.51');
 });

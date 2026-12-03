@@ -5,8 +5,8 @@
 
 	const styles: Record<PaycheckStatus, [string, string]> = {
 		planned: ['Planned', 'bg-accent-tint text-accent'],
-		partial: ['Partly confirmed', 'bg-warning-tint text-warning-ink'],
-		confirmed: ['Confirmed', 'bg-good-tint text-good']
+		partial: ['In progress', 'bg-warning-tint text-warning-ink'],
+		confirmed: ['All done', 'bg-good-tint text-good']
 	};
 	const style = $derived(styles[status]);
 </script>

@@ -1,6 +1,4 @@
 <script lang="ts">
-	import AddLinePicker from '$lib/components/AddLinePicker.svelte';
-	import PaycheckPlan from '$lib/components/PaycheckPlan.svelte';
 	import PlanSheet from '$lib/components/PlanSheet.svelte';
 	import ProjectedBalances from '$lib/components/ProjectedBalances.svelte';
 	import { formatMoney } from '$lib/money';
@@ -38,28 +36,13 @@
 			today={data.today}
 			hasAnyBills={data.hasAnyBills}
 			hasSchedule={!!data.schedule}
+			accounts={data.lineAccounts}
 			back={asked ? { href: '/', label: '‹ Back' } : null}
 			{form}
 		>
-			{#if data.lead.kind === 'plan'}
-				{@const p = data.lead.paycheck}
-				<PaycheckPlan paycheck={p} today={data.today} />
-				<AddLinePicker
-					paycheckId={p.id}
-					depositAccountId={p.accountId}
-					accounts={data.lineAccounts}
-					groups={data.groups}
-					billsDue={p.billsDue}
-				/>
-			{/if}
 			{#snippet aside()}
 				{#if data.lead.kind === 'plan'}
-					{@const p = data.lead.paycheck}
-					<ProjectedBalances
-						projected={p.projected}
-						depositAccountName={p.accountName}
-						spendingMoneyMinor={p.spendingMoneyMinor}
-					/>
+					<ProjectedBalances projected={data.lead.paycheck.projected} />
 				{/if}
 				{#if data.others.length || data.hasPlans}
 					<section class="card" aria-labelledby="other-paychecks">

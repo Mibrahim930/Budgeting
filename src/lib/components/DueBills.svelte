@@ -3,8 +3,10 @@
 	import { formatMoney } from '$lib/money';
 	import { dayLabelFor } from '$lib/planner/describe';
 	import type { BillOccurrence } from '$lib/server/repo/bills';
+	import type { LineDetail } from '$lib/server/repo/paychecks';
 	import Money from './Money.svelte';
-	import type { GapBill } from './types';
+	import PlanItemRow from './PlanItemRow.svelte';
+	import type { GapBill, RowDrafts } from './types';
 
 	let {
 		today,
@@ -29,8 +31,11 @@
 		amountMinor: number | null;
 		/** What the bills of this paycheck come to. */
 		setAsideMinor: number;
-		/** A saved plan: rows say whether each bill is in it, with "Add it" for the missing ones. */
-		plan?: { id: string; lines: { id: string; amountMinor: number; status: string }[] } | null;
+		/**
+		 * A saved plan: its bill items are rows here (name, day, amount field); a bill in no plan says
+		 * so with "Add it". `rows` holds what is typed in the amount fields (owned by the sheet).
+		 */
+		plan?: { id: string; date: string; lines: LineDetail[]; rows: RowDrafts } | null;
 		/** Due before this paycheck arrives and in no plan (read-only, links to the bill). */
 		gap?: GapBill[];
 		/** The plan covering today, linked from under the gap. */
@@ -55,10 +60,31 @@
 	const hiddenCounted = $derived(hidden.filter((b) => !b.plannedLineId));
 	const hiddenTotal = $derived(hiddenCounted.reduce((t, b) => t + b.amountMinor, 0));
 	const lineById = $derived(new Map((plan?.lines ?? []).map((l) => [l.id, l])));
+	/** Bill items no occurrence points at (a deleted bill): still shown, they still count. */
+	const orphans = $derived(
+		(plan?.lines ?? []).filter(
+			(l) => l.kind === 'bill' && !bills.some((b) => b.plannedLineId === l.id)
+		)
+	);
+	type Entry = { key: string; dueDate: string; bill?: BillOccurrence; line?: LineDetail };
+	const entries = $derived(
+		[
+			...shown.map((b): Entry => {
+				const mine = !!plan && !!b.plannedLineId && b.plannedPaycheckId === plan.id;
+				return {
+					key: key(b),
+					dueDate: b.dueDate,
+					bill: b,
+					line: mine ? lineById.get(b.plannedLineId!) : undefined
+				};
+			}),
+			...orphans.map((l): Entry => ({ key: l.id, dueDate: l.dueDate ?? '', line: l }))
+		].sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+	);
 	const shortBy = $derived(
 		amountMinor !== null && setAsideMinor > amountMinor ? setAsideMinor - amountMinor : 0
 	);
-	const amber = $derived(bills.length > 0 || gap.length > 0 || shortBy > 0);
+	const amber = $derived(entries.length > 0 || gap.length > 0 || shortBy > 0);
 </script>
 
 <section
@@ -67,7 +93,7 @@
 		: 'border-hairline bg-surface'}"
 	aria-labelledby="due-{uid}"
 >
-	{#if !hasAnyBills && bills.length === 0 && gap.length === 0}
+	{#if !hasAnyBills && entries.length === 0 && gap.length === 0}
 		<h2 id="due-{uid}" class="sr-only">Bills</h2>
 		<p class="mb-3 text-sm text-muted">
 			No bills or subscriptions yet. Add them once and you'll be warned here before every payday.
@@ -76,13 +102,23 @@
 		<h2 id="due-{uid}" class="text-sm font-extrabold">
 			Due before your next payday ({day(until)})
 		</h2>
-		{#if bills.length}
+		{#if entries.length}
 			<ul class="mt-2 divide-y divide-warning/20 text-sm" aria-label="Bills due">
-				{#each shown as b (key(b))}
-					{@const mine = !!plan && b.plannedPaycheckId === plan.id}
-					{@const line = mine && b.plannedLineId ? lineById.get(b.plannedLineId) : undefined}
-					<li class="flex items-center gap-3 py-2.5">
-						{#if plan && !b.plannedLineId}
+				{#each entries as e (e.key)}
+					{@const b = e.bill}
+					{#if plan && e.line}
+						<PlanItemRow
+							line={e.line}
+							sub={day(e.dueDate)}
+							amountText={plan.rows.text(e.line)}
+							ondraft={(t) => plan.rows.set(e.line!.id, t)}
+							serverError={plan.rows.error(e.line.id)}
+							from={plan.date}
+							{until}
+							{today}
+						/>
+					{:else if b && plan && !b.plannedLineId}
+						<li class="flex items-center gap-3 py-2.5">
 							<p class="min-w-0 grow font-semibold">
 								{b.name}, {formatMoney(b.amountMinor)}, is due {day(b.dueDate)} and isn't in this plan.
 							</p>
@@ -100,13 +136,14 @@
 								<input type="hidden" name="dueDate" value={b.dueDate} />
 								<button class="btn btn-sm" aria-label="Add {b.name} to plan">Add it</button>
 							</form>
-						{:else}
+						</li>
+					{:else if b}
+						{@const elsewhere = !!b.plannedPaycheckId && b.plannedPaycheckId !== plan?.id}
+						<li class="flex items-center gap-3 py-2.5">
 							<div class="min-w-0 grow">
-								<span class="block truncate font-bold text-ink">{b.name}</span>
+								<span class="block font-bold break-words text-ink">{b.name}</span>
 								<span class="block text-[11px]">
-									{day(b.dueDate)}{b.plannedPaycheckId && !mine
-										? ' · '
-										: ''}{#if b.plannedPaycheckId && !mine}<a
+									{day(b.dueDate)}{elsewhere ? ' · ' : ''}{#if elsewhere}<a
 											class="font-bold underline"
 											href="/paychecks/{b.plannedPaycheckId}"
 											>In your {day(b.plannedPaycheckDate ?? b.dueDate)} plan</a
@@ -114,20 +151,11 @@
 									{/if}
 								</span>
 							</div>
-							{#if mine}
-								<span class="shrink-0 text-xs font-bold text-good">
-									{line?.status === 'done' ? 'Paid ✓' : 'In this plan ✓'}
-								</span>
-							{/if}
-							<span
-								class="shrink-0 font-bold tabular-nums {b.plannedPaycheckId && !mine
-									? 'opacity-60'
-									: 'text-ink'}"
-							>
-								<Money cents={line?.amountMinor ?? b.amountMinor} />
+							<span class="shrink-0 font-bold tabular-nums {elsewhere ? 'opacity-60' : 'text-ink'}">
+								<Money cents={b.amountMinor} />
 							</span>
-						{/if}
-					</li>
+						</li>
+					{/if}
 				{/each}
 			</ul>
 			{#if hidden.length}

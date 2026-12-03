@@ -29,3 +29,13 @@ export interface TxnFormValue {
 }
 
 export type { GapBill, HomeLead, OtherRow } from '$lib/server/repo/home';
+
+/** What is typed in a saved plan's amount fields, owned by the sheet so its totals stay live. */
+export interface RowDrafts {
+	/** The amount as typed, else the saved one ("100.00"). */
+	text: (line: { id: string; amountMinor: number }) => string;
+	/** Record what is typed; null puts the saved amount back. */
+	set: (id: string, text: string | null) => void;
+	/** A refused save for that row (from the page's form result, without JavaScript). */
+	error: (id: string) => string | null;
+}

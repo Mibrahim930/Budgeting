@@ -2,13 +2,18 @@
 	import { enhance } from '$app/forms';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { centsToInput, parseMoney } from '$lib/money';
+	import { centsToInput, formatMoney, parseMoney } from '$lib/money';
 	import { addDays, isDate } from '$lib/month';
 	import { dayLabelFor, describeSaved, paydayHeadline, planHeadline } from '$lib/planner/describe';
+	import { planSplit } from '$lib/planner/plan-math';
+	import type { LineDetail } from '$lib/server/repo/paychecks';
 	import type { Snippet } from 'svelte';
+	import AddRow from './AddRow.svelte';
+	import CheckOffList from './CheckOffList.svelte';
 	import DueBills from './DueBills.svelte';
+	import PlanItemRow from './PlanItemRow.svelte';
 	import SummaryBar from './SummaryBar.svelte';
-	import type { HomeLead } from './types';
+	import type { HomeLead, RowDrafts } from './types';
 
 	type MovedBill = { label: string; dueDate: string };
 	type Moved = { removed: MovedBill[]; added: MovedBill[] };
@@ -18,21 +23,21 @@
 		today,
 		hasAnyBills,
 		hasSchedule = true,
+		accounts = [],
 		back = null,
 		form = null,
-		children,
 		aside
 	}: {
 		lead: HomeLead;
 		today: string;
 		hasAnyBills: boolean;
 		hasSchedule?: boolean;
+		/** The person's accounts, for the "Add to plan" chips. */
+		accounts?: { id: string; name: string; type: string; archived?: boolean }[];
 		/** A link above the sheet ("‹ Back", "← All paychecks"). */
 		back?: { href: string; label: string } | null;
 		/** The page's action result. */
-		form?: { error?: string; saved?: boolean; moved?: Moved } | null;
-		/** Saved plan: what goes under the bills card (the checklist and the add-to-plan form). */
-		children?: Snippet;
+		form?: { error?: string; saved?: boolean; moved?: Moved; lineId?: string } | null;
 		/** The right-hand column on desktop, after the sheet on a phone (other paychecks, etc.). */
 		aside?: Snippet;
 	} = $props();
@@ -53,13 +58,86 @@
 
 	/** Draft: the bills it will plan (those in no other plan). */
 	const counted = $derived(draft ? draft.billsDue.filter((b) => !b.plannedLineId) : []);
-	const billsMinor = $derived(
-		plan
-			? plan.lines.filter((l) => l.kind === 'bill').reduce((t, l) => t + l.amountMinor, 0)
-			: counted.reduce((t, b) => t + b.amountMinor, 0)
-	);
-	const plannedMinor = $derived(plan ? plan.totals.allocated - billsMinor : null);
 	const anyDone = $derived(!!plan && (plan.incomeConfirmed || plan.totals.doneCount > 0));
+
+	// What is typed in each item's amount field. The server's values win after every save: any new
+	// data for the plan starts the drafts over.
+	let rowTexts = $derived.by((): Record<string, string> => {
+		void plan?.lines;
+		return {};
+	});
+	const rows: RowDrafts = {
+		text: (l) => rowTexts[l.id] ?? centsToInput(l.amountMinor),
+		set: (id, text) => {
+			const next = { ...rowTexts };
+			if (text === null) delete next[id];
+			else next[id] = text;
+			rowTexts = next;
+		},
+		error: (id) => (form?.lineId === id ? (form.error ?? null) : null)
+	};
+	/** "How much?" in "Add to plan": counted as soon as it is typed (spec 4.2 item 6). */
+	let addText = $state('');
+	/** An unparseable field counts as its last saved value. */
+	const typed = (text: string | undefined, saved: number) =>
+		Math.abs(parseMoney(text ?? '') ?? saved);
+
+	/** Bills, everything else planned, and what is left, all from what is typed (spec 5.6). */
+	const split = $derived(
+		planSplit(
+			{ amountMinor },
+			plan
+				? [
+						...plan.lines.map((l) => ({
+							kind: l.kind,
+							amountMinor:
+								l.status === 'done' ? l.amountMinor : typed(rowTexts[l.id], l.amountMinor)
+						})),
+						{ kind: 'spending' as const, amountMinor: typed(addText, 0) }
+					]
+				: counted.map((b) => ({ kind: 'bill' as const, amountMinor: b.amountMinor }))
+		)
+	);
+
+	/** "Your plan": every item but bills, dated ones first by day, then in the order added. */
+	const items = $derived(
+		(plan?.lines ?? [])
+			.filter((l) => l.kind !== 'bill')
+			.map((l, i) => ({ l, i }))
+			.sort(
+				(a, b) =>
+					Number(!a.l.dueDate) - Number(!b.l.dueDate) ||
+					(a.l.dueDate ?? '').localeCompare(b.l.dueDate ?? '') ||
+					a.i - b.i
+			)
+			.map((x) => x.l)
+	);
+	const billLines = $derived(
+		(plan?.lines ?? [])
+			.filter((l) => l.kind === 'bill')
+			.sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''))
+	);
+	/** The line under an item's name (spec 4.2 item 5). */
+	function subOf(l: LineDetail): string {
+		switch (l.kind) {
+			case 'bill':
+				return l.dueDate ? day(l.dueDate) : '';
+			case 'savings':
+				return `to ${l.toAccountName ?? 'a removed account'}`;
+			case 'debt':
+				return `${l.toAccountName ?? 'Debt'} payment`;
+			case 'spending':
+				if (l.toAccountId) return `to ${l.toAccountName ?? 'cash'}`;
+				return l.dueDate ? `by ${day(l.dueDate)}` : '';
+		}
+	}
+
+	// Plan mode, or Check off mode (spec 4.3): always starts on Plan, never switches by itself.
+	let mode = $state<'plan' | 'check'>('plan');
+	const doneCount = $derived(plan ? plan.totals.doneCount + (plan.incomeConfirmed ? 1 : 0) : 0);
+	const totalCount = $derived(plan ? plan.lines.length + 1 : 0);
+	/** "Plan this paycheck" refused (an amount that can't be read): shown in the pinned bar. */
+	let startError = $state('');
 
 	const headline = $derived(
 		plan
@@ -92,211 +170,305 @@
 	let editDate = $derived(plan?.date ?? '');
 </script>
 
+<!-- The pinned bar is a direct child of the element spanning the whole sheet, so it stays pinned
+     to the end of the page (amendment A17). -->
 <section
 	data-testid="plan"
 	data-paycheck-id={plan?.id ?? ''}
-	class="grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:items-start"
+	class="space-y-4"
 	aria-labelledby="sheet-title-{uid}"
 >
-	<div class="min-w-0 space-y-4">
-		<div>
-			{#if back}<a href={back.href} class="link text-sm">{back.label}</a>{/if}
-			<p class="eyebrow mt-1">{headline}</p>
-			<h1 id="sheet-title-{uid}" class="display">{day(date)} paycheck</h1>
-			{#if plan?.note}<p class="mt-0.5 text-sm text-muted">{plan.note}</p>{/if}
-		</div>
+	<div>
+		{#if back}<a href={back.href} class="link text-sm">{back.label}</a>{/if}
+		<p class="eyebrow mt-1">{headline}</p>
+		<h1 id="sheet-title-{uid}" class="display">{day(date)} paycheck</h1>
+		{#if plan?.note}<p class="mt-0.5 text-sm text-muted">{plan.note}</p>{/if}
+	</div>
 
-		<SummaryBar
-			bind:amountText
-			savedAmountMinor={savedAmount}
-			{billsMinor}
-			{plannedMinor}
-			received={!!plan?.incomeConfirmed}
-			formId={draft ? `start-plan-${uid}` : null}
-			paycheckId={plan?.id ?? null}
-			onsaved={() => (amountText = asText(savedAmount))}
-		/>
+	<SummaryBar
+		bind:amountText
+		{split}
+		showPlanned={!!plan}
+		received={!!plan?.incomeConfirmed}
+		formId={draft ? `start-plan-${uid}` : null}
+		paycheckId={plan?.id ?? null}
+		error={startError}
+		oninput={() => (startError = '')}
+		onsaved={() => (amountText = asText(savedAmount))}
+	/>
 
-		{#if form?.error}<p class="error" role="alert">{form.error}</p>{/if}
-
-		{#if plan && lead.kind === 'plan'}
-			<DueBills
-				{today}
-				until={plan.windowEnd}
-				bills={plan.billsDue}
-				{hasAnyBills}
-				{amountMinor}
-				setAsideMinor={billsMinor}
-				plan={{ id: plan.id, lines: plan.lines }}
-				gap={lead.dueBeforePayday}
-			/>
-			{@render children?.()}
-		{:else if draft && lead.kind === 'draft'}
-			<DueBills
-				{today}
-				until={draft.nextDate}
-				bills={draft.billsDue}
-				{hasAnyBills}
-				amountMinor={parseMoney(amountText) === null && savedAmount === null ? null : amountMinor}
-				setAsideMinor={billsMinor}
-				gap={lead.offered ? draft.dueBeforePayday : []}
-				currentPlan={lead.currentPlan}
-				collapseAfter={3}
-			/>
-
-			<form
-				id="start-plan-{uid}"
-				method="POST"
-				action={startAction}
-				use:enhance={() => {
-					submitting = true;
-					return async ({ update }) => {
-						await update({ reset: false });
-						submitting = false;
-					};
-				}}
-			>
-				<input type="hidden" name="date" value={draft.date} />
-				<input type="hidden" name="nextDate" value={draft.nextDate} />
-				{#each counted as b (`${b.billId}|${b.dueDate}`)}
-					<input type="hidden" name="bills" value="{b.billId}|{b.dueDate}" />
-				{/each}
-				<button class="btn w-full" disabled={submitting}>Plan this paycheck</button>
-				<p class="mt-1.5 text-center text-xs text-muted">Nothing is saved until you tap this.</p>
-			</form>
-
-			{#if alternative}
-				<p class="text-center text-sm">
-					{#if draft.late}
-						<a class="link" href={altHref}>Planning {day(alternative.date)} instead?</a>
-					{:else}
-						Got paid {day(alternative.date)} and didn't plan it?
-						<a class="link" href={altHref}>Plan that one</a>
-					{/if}
-				</p>
+	<div class="grid gap-4 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:items-start">
+		<div class="min-w-0 space-y-4">
+			{#if plan}
+				<div
+					class="grid grid-cols-2 gap-1 rounded-[14px] border border-hairline bg-surface p-1"
+					role="group"
+					aria-label="Plan or check off"
+				>
+					<button
+						type="button"
+						class="min-h-10 rounded-[11px] text-sm font-extrabold {mode === 'plan'
+							? 'bg-accent text-white'
+							: 'text-muted hover:text-ink'}"
+						aria-pressed={mode === 'plan'}
+						onclick={() => (mode = 'plan')}>Plan</button
+					>
+					<button
+						type="button"
+						class="min-h-10 rounded-[11px] text-sm font-extrabold {mode === 'check'
+							? 'bg-accent text-white'
+							: 'text-muted hover:text-ink'}"
+						aria-pressed={mode === 'check'}
+						onclick={() => (mode = 'check')}>Check off {doneCount}/{totalCount}</button
+					>
+				</div>
 			{/if}
 
-			<details class="card">
-				<summary class="cursor-pointer text-sm font-bold">Different dates?</summary>
-				<form method="GET" action="/" class="mt-3 grid grid-cols-2 gap-3">
+			{#if form?.error && !form.lineId}<p class="error" role="alert">{form.error}</p>{/if}
+
+			{#if plan && lead.kind === 'plan'}
+				{#if mode === 'check'}
+					<CheckOffList paycheck={plan} lines={[...billLines, ...items]} {subOf} {today} />
+				{:else}
+					<DueBills
+						{today}
+						until={plan.windowEnd}
+						bills={plan.billsDue}
+						{hasAnyBills}
+						{amountMinor}
+						setAsideMinor={split.bills}
+						plan={{ id: plan.id, date: plan.date, lines: plan.lines, rows }}
+						gap={lead.dueBeforePayday}
+					/>
+
+					<section class="card" aria-labelledby="your-plan-{uid}">
+						<div class="flex items-baseline justify-between gap-3">
+							<h2 id="your-plan-{uid}" class="text-sm font-extrabold">Your plan</h2>
+							{#if !items.length}<p class="text-sm text-muted">Nothing added yet.</p>{/if}
+						</div>
+						{#if items.length}
+							<ul class="mt-1 divide-y divide-hairline">
+								{#each items as l (l.id)}
+									<PlanItemRow
+										line={l}
+										sub={subOf(l)}
+										amountText={rows.text(l)}
+										ondraft={(t) => rows.set(l.id, t)}
+										serverError={rows.error(l.id)}
+										from={plan.date}
+										until={plan.windowEnd}
+										{today}
+									/>
+								{/each}
+							</ul>
+						{/if}
+						<div class="mt-3 border-t border-hairline pt-3">
+							<AddRow
+								paycheckId={plan.id}
+								depositAccountId={plan.accountId}
+								{accounts}
+								openBills={plan.billsDue.filter((b) => !b.plannedLineId)}
+								from={plan.date}
+								until={plan.windowEnd}
+								{today}
+								left={split.left}
+								bind:amountText={addText}
+							/>
+						</div>
+					</section>
+
+					<div
+						class="rounded-row px-4 py-3 {split.left < 0
+							? 'bg-danger-tint text-danger'
+							: 'bg-tonal text-ink'}"
+						data-testid="leftover"
+					>
+						{#if split.left < 0}
+							<p class="text-sm font-extrabold">Over by {formatMoney(-split.left)}</p>
+							<p class="mt-0.5 text-xs">
+								You've planned {formatMoney(-split.left)} more than this paycheck. Lower an amount above.
+							</p>
+						{:else}
+							<p class="flex items-baseline justify-between gap-3 text-sm font-extrabold">
+								<span>Left to spend</span>
+								<span class="tabular-nums">{formatMoney(split.left)}</span>
+							</p>
+							<p class="mt-0.5 text-xs text-muted">Stays in {plan.accountName}. Nothing to do.</p>
+						{/if}
+					</div>
+				{/if}
+			{:else if draft && lead.kind === 'draft'}
+				<DueBills
+					{today}
+					until={draft.nextDate}
+					bills={draft.billsDue}
+					{hasAnyBills}
+					amountMinor={parseMoney(amountText) === null && savedAmount === null ? null : amountMinor}
+					setAsideMinor={split.bills}
+					gap={lead.offered ? draft.dueBeforePayday : []}
+					currentPlan={lead.currentPlan}
+					collapseAfter={3}
+				/>
+
+				<form
+					id="start-plan-{uid}"
+					method="POST"
+					action={startAction}
+					use:enhance={() => {
+						submitting = true;
+						startError = '';
+						return async ({ result, update }) => {
+							submitting = false;
+							if (result.type === 'failure') {
+								startError = String(result.data?.error ?? 'Could not save');
+								return;
+							}
+							await update({ reset: false });
+						};
+					}}
+				>
+					<input type="hidden" name="date" value={draft.date} />
+					<input type="hidden" name="nextDate" value={draft.nextDate} />
+					{#each counted as b (`${b.billId}|${b.dueDate}`)}
+						<input type="hidden" name="bills" value="{b.billId}|{b.dueDate}" />
+					{/each}
+					<button class="btn w-full" disabled={submitting}>Plan this paycheck</button>
+					<p class="mt-1.5 text-center text-xs text-muted">Nothing is saved until you tap this.</p>
+				</form>
+
+				{#if alternative}
+					<p class="text-center text-sm">
+						{#if draft.late}
+							<a class="link" href={altHref}>Planning {day(alternative.date)} instead?</a>
+						{:else}
+							Got paid {day(alternative.date)} and didn't plan it?
+							<a class="link" href={altHref}>Plan that one</a>
+						{/if}
+					</p>
+				{/if}
+
+				<details class="card">
+					<summary class="cursor-pointer text-sm font-bold">Different dates?</summary>
+					<form method="GET" action="/" class="mt-3 grid grid-cols-2 gap-3">
+						<div>
+							<label class="label" for="ask-plan-{uid}">Payday</label>
+							<input
+								class="input"
+								id="ask-plan-{uid}"
+								type="date"
+								name="plan"
+								value={draft.date}
+								required
+							/>
+						</div>
+						<div>
+							<label class="label" for="ask-next-{uid}">Next payday</label>
+							<input
+								class="input"
+								id="ask-next-{uid}"
+								type="date"
+								name="next"
+								value={draft.nextDate}
+							/>
+						</div>
+						<button class="btn-secondary col-span-2">Show</button>
+					</form>
+				</details>
+			{/if}
+		</div>
+
+		{#if aside}
+			<div class="min-w-0 space-y-4">{@render aside()}</div>
+		{/if}
+
+		{#if plan}
+			<details class="card min-w-0 md:col-start-1" bind:open={editOpen}>
+				<summary class="cursor-pointer text-sm font-bold">Edit dates or note</summary>
+				<form
+					method="POST"
+					action="?/updatePaycheck"
+					class="mt-3 grid grid-cols-2 gap-3"
+					use:enhance={({ formData }) => {
+						savedMessage = '';
+						editError = '';
+						editOpen = true;
+						const newDate = String(formData.get('date') ?? '') || date;
+						return async ({ result, update }) => {
+							if (result.type === 'failure') {
+								editError = String(result.data?.error ?? 'Could not save');
+								return;
+							}
+							if (result.type !== 'success' || !result.data?.moved) return update({ reset: false });
+							const message = describeSaved(result.data.moved as Moved, newDate);
+							const href = typeof result.data.href === 'string' ? result.data.href : null;
+							if (href && page.url.pathname === '/' && href !== '/') {
+								// The plan no longer leads home: follow it, or home would swap in a draft.
+								await goto(href, { state: { planSaved: message } });
+								return;
+							}
+							await update({ reset: false });
+							savedMessage = message;
+						};
+					}}
+				>
+					<input type="hidden" name="paycheckId" value={plan.id} />
 					<div>
-						<label class="label" for="ask-plan-{uid}">Payday</label>
+						<label class="label" for="edit-date-{uid}">Payday</label>
 						<input
-							class="input"
-							id="ask-plan-{uid}"
+							class="input read-only:bg-ground read-only:text-muted"
+							id="edit-date-{uid}"
 							type="date"
-							name="plan"
-							value={draft.date}
+							name="date"
+							bind:value={editDate}
+							readonly={plan.incomeConfirmed}
+							aria-describedby={plan.incomeConfirmed ? `edit-date-hint-${uid}` : undefined}
 							required
 						/>
 					</div>
 					<div>
-						<label class="label" for="ask-next-{uid}">Next payday</label>
+						<label class="label" for="edit-next-{uid}">Next payday</label>
 						<input
 							class="input"
-							id="ask-next-{uid}"
+							id="edit-next-{uid}"
 							type="date"
-							name="next"
-							value={draft.nextDate}
+							name="nextDate"
+							value={plan.windowEnd}
+							min={isDate(editDate) ? addDays(editDate, 1) : undefined}
+							required
 						/>
 					</div>
-					<button class="btn-secondary col-span-2">Show</button>
+					{#if plan.incomeConfirmed}
+						<p id="edit-date-hint-{uid}" class="col-span-2 -mt-1 text-xs text-muted">
+							Uncheck “Paycheck received” to change the payday.
+						</p>
+					{/if}
+					<div class="col-span-2">
+						<label class="label" for="edit-note-{uid}">Note</label>
+						<input class="input" id="edit-note-{uid}" name="note" value={plan.note ?? ''} />
+					</div>
+					<div class="col-span-2 flex items-center justify-end gap-3">
+						{#if editError}
+							<p class="error grow" role="alert">{editError}</p>
+						{:else if savedMessage}
+							<p class="grow text-sm font-semibold text-good" role="status">{savedMessage}</p>
+						{/if}
+						<button class="btn">Save</button>
+					</div>
+				</form>
+				<form
+					method="POST"
+					action="?/deletePaycheck"
+					class="mt-4 border-t border-hairline pt-4"
+					use:enhance={({ cancel }) => {
+						// Asked inside enhance: its fetch ignores a submit event's preventDefault.
+						if (!confirm('Delete this plan? Its items go with it.')) cancel();
+					}}
+				>
+					<input type="hidden" name="paycheckId" value={plan.id} />
+					<button class="btn-danger" disabled={anyDone}>Delete this plan</button>
+					{#if anyDone}<p class="mt-2 text-xs text-muted">Uncheck everything first.</p>{/if}
 				</form>
 			</details>
 		{/if}
 	</div>
-
-	{#if aside}
-		<div class="min-w-0 space-y-4">{@render aside()}</div>
-	{/if}
-
-	{#if plan}
-		<details class="card min-w-0 md:col-start-1" bind:open={editOpen}>
-			<summary class="cursor-pointer text-sm font-bold">Edit dates or note</summary>
-			<form
-				method="POST"
-				action="?/updatePaycheck"
-				class="mt-3 grid grid-cols-2 gap-3"
-				use:enhance={({ formData }) => {
-					savedMessage = '';
-					editError = '';
-					editOpen = true;
-					const newDate = String(formData.get('date') ?? '') || date;
-					return async ({ result, update }) => {
-						if (result.type === 'failure') {
-							editError = String(result.data?.error ?? 'Could not save');
-							return;
-						}
-						if (result.type !== 'success' || !result.data?.moved) return update({ reset: false });
-						const message = describeSaved(result.data.moved as Moved, newDate);
-						const href = typeof result.data.href === 'string' ? result.data.href : null;
-						if (href && page.url.pathname === '/' && href !== '/') {
-							// The plan no longer leads home: follow it, or home would swap in a draft.
-							await goto(href, { state: { planSaved: message } });
-							return;
-						}
-						await update({ reset: false });
-						savedMessage = message;
-					};
-				}}
-			>
-				<input type="hidden" name="paycheckId" value={plan.id} />
-				<div>
-					<label class="label" for="edit-date-{uid}">Payday</label>
-					<input
-						class="input read-only:bg-ground read-only:text-muted"
-						id="edit-date-{uid}"
-						type="date"
-						name="date"
-						bind:value={editDate}
-						readonly={plan.incomeConfirmed}
-						aria-describedby={plan.incomeConfirmed ? `edit-date-hint-${uid}` : undefined}
-						required
-					/>
-				</div>
-				<div>
-					<label class="label" for="edit-next-{uid}">Next payday</label>
-					<input
-						class="input"
-						id="edit-next-{uid}"
-						type="date"
-						name="nextDate"
-						value={plan.windowEnd}
-						min={isDate(editDate) ? addDays(editDate, 1) : undefined}
-						required
-					/>
-				</div>
-				{#if plan.incomeConfirmed}
-					<p id="edit-date-hint-{uid}" class="col-span-2 -mt-1 text-xs text-muted">
-						Uncheck “Paycheck received” to change the payday.
-					</p>
-				{/if}
-				<div class="col-span-2">
-					<label class="label" for="edit-note-{uid}">Note</label>
-					<input class="input" id="edit-note-{uid}" name="note" value={plan.note ?? ''} />
-				</div>
-				<div class="col-span-2 flex items-center justify-end gap-3">
-					{#if editError}
-						<p class="error grow" role="alert">{editError}</p>
-					{:else if savedMessage}
-						<p class="grow text-sm font-semibold text-good" role="status">{savedMessage}</p>
-					{/if}
-					<button class="btn">Save</button>
-				</div>
-			</form>
-			<form
-				method="POST"
-				action="?/deletePaycheck"
-				class="mt-4 border-t border-hairline pt-4"
-				use:enhance={({ cancel }) => {
-					// Asked inside enhance: its fetch ignores a submit event's preventDefault.
-					if (!confirm('Delete this plan? Its items go with it.')) cancel();
-				}}
-			>
-				<input type="hidden" name="paycheckId" value={plan.id} />
-				<button class="btn-danger" disabled={anyDone}>Delete this plan</button>
-				{#if anyDone}<p class="mt-2 text-xs text-muted">Uncheck everything first.</p>{/if}
-			</form>
-		</details>
-	{/if}
 </section>

@@ -31,9 +31,8 @@ export const load: PageServerLoad = ({ locals, url }) => {
 		today: now,
 		schedule: getPaySchedule(db, userId) ?? null,
 		...sheet,
-		// Options for the "Add to plan" picker.
-		lineAccounts: options.accounts,
-		groups: options.groups
+		// Accounts for the "Add to plan" chips (no category is asked while planning).
+		lineAccounts: options.accounts
 	};
 };
 

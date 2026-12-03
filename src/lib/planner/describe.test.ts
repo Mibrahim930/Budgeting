@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { addDays } from '$lib/month';
 import {
 	dateLabel,
+	dayChoices,
 	dayLabel,
 	dayLabelFor,
 	describeBill,
@@ -177,5 +178,54 @@ describe('describeSaved', () => {
 		).toBe(
 			'Saved. Phone is now before this payday and left this plan. Lunch club is now after your next payday and left this plan.'
 		);
+	});
+});
+
+describe('dayChoices', () => {
+	it("gives a weekly paycheck one chip per day (the owner's Dec 4 paycheck)", () => {
+		const c = dayChoices('2026-12-04', '2026-12-11');
+		expect(c.days.map((d) => d.label)).toEqual([
+			'Fri 4',
+			'Sat 5',
+			'Sun 6',
+			'Mon 7',
+			'Tue 8',
+			'Wed 9',
+			'Thu 10'
+		]);
+		expect(c.days[3].date).toBe('2026-12-07');
+		expect(c.later).toBeNull();
+	});
+
+	it('caps an every-2-weeks paycheck at seven chips, then "Later…" for the rest (A9)', () => {
+		const c = dayChoices('2030-01-03', '2030-01-17');
+		expect(c.days.map((d) => d.label)).toEqual([
+			'Thu 3',
+			'Fri 4',
+			'Sat 5',
+			'Sun 6',
+			'Mon 7',
+			'Tue 8',
+			'Wed 9'
+		]);
+		expect(c.later).toEqual({ min: '2030-01-10', max: '2030-01-16' });
+	});
+
+	it('crosses a month and handles a short window', () => {
+		const c = dayChoices('2026-12-30', '2027-01-02');
+		expect(c.days).toEqual([
+			{ date: '2026-12-30', label: 'Wed 30' },
+			{ date: '2026-12-31', label: 'Thu 31' },
+			{ date: '2027-01-01', label: 'Fri 1' }
+		]);
+		expect(c.later).toBeNull();
+		expect(dayChoices('2026-12-04', '2026-12-04')).toEqual({ days: [], later: null });
+	});
+
+	it('offers "Later…" only when a day is left after the chips', () => {
+		expect(dayChoices('2026-12-04', '2026-12-12').later).toEqual({
+			min: '2026-12-11',
+			max: '2026-12-11'
+		});
 	});
 });

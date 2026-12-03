@@ -1,43 +1,58 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { formatMoney, parseMoney } from '$lib/money';
+	import { formatMoney } from '$lib/money';
+	import type { PlanSplit } from '$lib/planner/plan-math';
 
 	let {
 		amountText = $bindable(),
-		savedAmountMinor,
-		billsMinor,
-		plannedMinor = null,
+		split,
+		showPlanned = false,
 		received = false,
 		formId = null,
 		paycheckId = null,
+		error = '',
+		oninput,
 		onsaved
 	}: {
 		/** What is typed in "Paycheck amount"; owned by the sheet so other parts see it live. */
 		amountText: string;
-		/** The saved (or suggested) amount; used while the field can't be read. Null: none yet. */
-		savedAmountMinor: number | null;
-		/** Bills counted against this paycheck. */
-		billsMinor: number;
-		/** Everything else planned; null on a draft (the caption then names only the bills). */
-		plannedMinor?: number | null;
+		/**
+		 * The sheet's live figures (spec 5.6, `planSplit`): bills, everything else planned (including
+		 * what is typed in "Add to plan") and what is left. The paycheck is their sum.
+		 */
+		split: PlanSplit;
+		/** A saved plan: the caption also names what is planned besides bills. */
+		showPlanned?: boolean;
 		/** "Paycheck received" is checked off: the amount is locked and shown as text (A3). */
 		received?: boolean;
 		/** Draft: the start-plan form the amount field belongs to. */
 		formId?: string | null;
 		/** Saved plan: the amount saves on change through `?/updatePaycheck`. */
 		paycheckId?: string | null;
-		/** Called after a save, so the sheet can put the server's value back. */
+		/** A refused amount from the draft's "Plan this paycheck". */
+		error?: string;
+		/** Called as the amount is typed (a refused amount's message then goes). */
+		oninput?: () => void;
+		/** Called after a save (or a refused one), so the sheet can put the server's value back. */
 		onsaved?: () => void;
 	} = $props();
 
 	const uid = $props.id();
-	const amount = $derived(Math.abs(parseMoney(amountText) ?? savedAmountMinor ?? 0));
-	const items = $derived(billsMinor + (plannedMinor ?? 0));
-	const left = $derived(amount - items);
+	const items = $derived(split.bills + split.planned);
+	const amount = $derived(split.left + items);
+	const left = $derived(split.left);
 	const over = $derived(left < 0);
 	/** Bar segments as shares of the paycheck, or of everything planned when that is more. */
 	const scale = $derived(Math.max(amount, items, 1));
+	const billsShown = $derived(over ? Math.min(split.bills, Math.max(amount, 0)) : split.bills);
+	const plannedShown = $derived(
+		over ? Math.max(0, Math.min(split.planned, amount - billsShown)) : split.planned
+	);
 	const pct = (cents: number) => `${Math.max(0, (cents / scale) * 100)}%`;
+
+	/** A refused amount on a saved plan: shown here, in the pinned bar, under the field (A17). */
+	let saveError = $state('');
+	const shownError = $derived(saveError || error);
 
 	const submitForm = (e: Event) => (e.currentTarget as HTMLInputElement).form?.requestSubmit();
 </script>
@@ -59,7 +74,13 @@
 					method="POST"
 					action="?/updatePaycheck"
 					use:enhance={() =>
-						async ({ update }) => {
+						async ({ result, update }) => {
+							if (result.type === 'failure') {
+								saveError = String(result.data?.error ?? 'Could not save');
+								onsaved?.();
+								return;
+							}
+							saveError = '';
 							await update({ reset: false });
 							onsaved?.();
 						}}
@@ -86,14 +107,18 @@
 			<p class="text-[11px] text-muted">of {formatMoney(amount)}</p>
 		</div>
 	</div>
+	{#if shownError}
+		<p class="error mt-2 py-1.5 text-xs" role="alert">{shownError}</p>
+	{/if}
 	<div class="mt-3 flex h-1.5 overflow-hidden rounded-full bg-ground" aria-hidden="true">
-		<span class="block h-full bg-series-bills" style:width={pct(billsMinor)}></span>
-		<span class="block h-full bg-accent" style:width={pct(plannedMinor ?? 0)}></span>
+		<span class="block h-full bg-warning" style:width={pct(billsShown)}></span>
+		<span class="block h-full bg-accent" style:width={pct(plannedShown)}></span>
+		{#if over}<span class="block h-full bg-danger" style:width={pct(-left)}></span>{/if}
 	</div>
 	<p class="mt-1.5 text-[11px] text-muted">
-		{formatMoney(billsMinor)} for bills{plannedMinor === null
-			? ''
-			: ` · ${formatMoney(plannedMinor)} planned`}
+		{formatMoney(split.bills)} for bills{showPlanned
+			? ` · ${formatMoney(split.planned)} planned`
+			: ''}
 	</p>
 </div>
 
@@ -112,6 +137,10 @@
 			aria-label="Paycheck amount"
 			required
 			bind:value={amountText}
+			oninput={() => {
+				saveError = '';
+				oninput?.();
+			}}
 			onchange={paycheckId ? submitForm : undefined}
 		/>
 	</span>

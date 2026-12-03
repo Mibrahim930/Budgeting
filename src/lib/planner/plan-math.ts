@@ -82,3 +82,29 @@ export function projectBalances(
 	}
 	return out;
 }
+
+export interface PlanSplit {
+	/** Items of kind `bill`. */
+	bills: number;
+	/** Every other item (savings, debt payments, spending, one-off items). */
+	planned: number;
+	/** The paycheck minus every item; negative when the plan is over. */
+	left: number;
+}
+
+/**
+ * How a paycheck splits on the sheet (spec 5.6): what goes to bills, what else is planned, and
+ * what is left to spend. Done items count like planned ones: checking off moves money, not the plan.
+ */
+export function planSplit(
+	paycheck: { amountMinor: number },
+	lines: Pick<PlanLine, 'kind' | 'amountMinor'>[]
+): PlanSplit {
+	let bills = 0;
+	let planned = 0;
+	for (const l of lines) {
+		if (l.kind === 'bill') bills += l.amountMinor;
+		else planned += l.amountMinor;
+	}
+	return { bills, planned, left: paycheck.amountMinor - bills - planned };
+}

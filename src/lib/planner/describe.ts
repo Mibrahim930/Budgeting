@@ -1,5 +1,5 @@
 import { formatMoney } from '$lib/money';
-import { dateParts, dayDiff, weekdayOf } from '$lib/month';
+import { addDays, dateParts, dayDiff, weekdayOf } from '$lib/month';
 import type { BillSchedule } from './occurrences';
 
 // Pure text helpers for bills, safe to import from the browser. No Intl, so output is the same
@@ -138,4 +138,24 @@ export function describeSaved(
 		...moved.added.map((b) => `${b.label} is now before your next payday and joined this plan.`)
 	];
 	return ['Saved.', ...new Set(sentences)].join(' ');
+}
+
+/** How many day chips "When?" shows before "Later…" (amendment A9). */
+export const DAY_CHIP_LIMIT = 7;
+
+/** The "When?" choices for an item of the paycheck `[from, until)` (spec 4.2 item 6). */
+export interface DayChoices {
+	/** One chip per day from the payday, at most `DAY_CHIP_LIMIT`: "Fri 4", "Sat 5", ... */
+	days: { date: string; label: string }[];
+	/** The rest of the window, picked with a date field behind "Later…"; null when nothing is left. */
+	later: { min: string; max: string } | null;
+}
+
+export function dayChoices(from: string, until: string, limit = DAY_CHIP_LIMIT): DayChoices {
+	const days: DayChoices['days'] = [];
+	for (let d = from; d < until && days.length < limit; d = addDays(d, 1)) {
+		days.push({ date: d, label: `${WEEKDAYS[weekdayOf(d)]} ${dateParts(d).d}` });
+	}
+	const next = addDays(from, limit);
+	return { days, later: next < until ? { min: next, max: addDays(until, -1) } : null };
 }
