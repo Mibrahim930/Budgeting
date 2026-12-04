@@ -132,3 +132,15 @@ Commit subjects describe the change in plain words and never contain milestone o
 
 - The cancelled-confirm bug fixed on plans and bills (`use:enhance` combined with an `onsubmit` that calls `preventDefault`, so "Cancel" still submits) is also in `src/routes/(app)/categories/+page.svelte` (archiving a group or a category) and `src/routes/(app)/settings/bank/+page.svelte` (Disconnect). Fix both the same way (confirm inside `use:enhance`, call `cancel()`), with a test for each where practical.
 - `src/routes/(app)/reports/+page.svelte` links "Plan one" to `/paychecks/new`; point it at `/`.
+
+## A19 (carried from the third and fourth milestones' verification) — applies in M6
+
+Small finishing items, each with a test where practical:
+
+- A negative amount typed into a plan row or the add row is refused with "Enter an amount", like other unreadable input. Today the sign is dropped and `-5` is saved as `5.00`.
+- "Add" in the add row stays disabled until "How much?" is above zero, so a $0.00 item cannot be added by accident.
+- A bill whose first charge is still ahead: its page must not say it "hasn't charged yet" (the form asked for the *next* charge, so the person may have paid it for years). Use: "{name}'s first due date here is {day}, so there is nothing to stop yet. Delete it if you don't need it."
+- A refused "Add bill" on the home sheet must be visible on a phone: after a failure, bring the error into view (it is currently above the viewport, under the pinned bar, when "More options" is open).
+- On the calendar at 390x844, opening "Add a bill on this day" must leave the "Add bill" button above the tab bar (use `revealAboveTabBar`, as the sheet does).
+- When a bill is added from a plan that is already checked off, the message must not say "Add it there": on that plan's own page it ends "Tap 'Add it' above if you still need to pay it."
+- After a confirmed "Stop this bill", show one notice, not two: only the green "Bill stopped. Nothing is due after today." until the page is opened again.
