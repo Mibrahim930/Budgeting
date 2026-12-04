@@ -49,10 +49,10 @@
 		<form
 			method="POST"
 			action="?/remove"
-			use:enhance
 			class="mt-2"
-			onsubmit={(e) => {
-				if (!confirm('Disconnect? Linked accounts keep their transactions.')) e.preventDefault();
+			use:enhance={({ cancel }) => {
+				// Asked inside enhance: its fetch ignores a submit event's preventDefault.
+				if (!confirm('Disconnect? Linked accounts keep their transactions.')) cancel();
 			}}
 		>
 			<input type="hidden" name="id" value={c.id} />

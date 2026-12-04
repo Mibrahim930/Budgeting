@@ -6,13 +6,14 @@
 		() =>
 		async ({ update }: { update: (o: { reset: boolean }) => Promise<void> }) =>
 			update({ reset: false });
-	const confirmArchive = (e: SubmitEvent) => {
-		if (!confirm('Hide this from your budget? Past transactions keep their category.'))
-			e.preventDefault();
+	// Asked inside enhance: its fetch ignores a submit event's preventDefault, so Cancel would
+	// still hide it.
+	const confirmArchive = ({ cancel }: { cancel: () => void }) => {
+		if (!confirm('Hide this from your budget? Past transactions keep their category.')) cancel();
 	};
 </script>
 
-<a href="/bills" class="link text-sm">← Bills</a>
+<a href="/settings" class="link text-sm">← Settings</a>
 <h1 class="mb-4 display">Categories</h1>
 {#if form?.error}<p class="error mb-3">{form.error}</p>{/if}
 
@@ -33,7 +34,7 @@
 				{#if g.isIncome}
 					<span class="text-xs text-muted">Income</span>
 				{:else}
-					<form method="POST" action="?/archiveGroup" use:enhance onsubmit={confirmArchive}>
+					<form method="POST" action="?/archiveGroup" use:enhance={confirmArchive}>
 						<input type="hidden" name="id" value={g.id} />
 						<button class="text-sm text-danger hover:underline">Hide group</button>
 					</form>
@@ -52,7 +53,7 @@
 								onchange={(e) => e.currentTarget.form?.requestSubmit()}
 							/>
 						</form>
-						<form method="POST" action="?/archiveCategory" use:enhance onsubmit={confirmArchive}>
+						<form method="POST" action="?/archiveCategory" use:enhance={confirmArchive}>
 							<input type="hidden" name="id" value={c.id} />
 							<button class="text-sm text-muted hover:text-danger" aria-label="Hide {c.name}"
 								>Hide</button
