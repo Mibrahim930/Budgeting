@@ -1,6 +1,16 @@
+<script lang="ts" module>
+	/**
+	 * Counts refusals on the sheet. Only the latest one is shown, so a refusal in one row takes
+	 * away an older one left in another row (whose field shows its saved value again by then).
+	 */
+	const refusals = $state({ latest: 0 });
+</script>
+
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
+	import { onMount } from 'svelte';
+	import { centsToInput } from '$lib/money';
 	import { notSaved, refresh } from './save-in-place';
 	import { dayLabelFor } from '$lib/planner/describe';
 	import type { LineDetail } from '$lib/server/repo/paychecks';
@@ -15,6 +25,7 @@
 		amountText,
 		ondraft,
 		serverError = null,
+		onremoved,
 		from,
 		until,
 		today
@@ -28,6 +39,8 @@
 		ondraft: (text: string | null) => void;
 		/** A refused save for this row from a page without JavaScript (`form.lineId`). */
 		serverError?: string | null;
+		/** An item (not a bill) was removed from the plan, so the sheet can offer to put it back. */
+		onremoved?: (line: LineDetail) => void;
 		/** The plan's payday and next payday, for the "When?" chips. */
 		from: string;
 		until: string;
@@ -46,9 +59,14 @@
 	 * sheet brings new data, and the message goes with it (the old value is back by then). Raw, so
 	 * `on` stays the very object it is compared with rather than a proxy of it.
 	 */
-	let refused = $state.raw<{ message: string; on: LineDetail } | null>(null);
+	let refused = $state.raw<{ message: string; on: LineDetail; n: number } | null>(null);
+	const refuse = (message: string) => {
+		refused = { message, on: line, n: ++refusals.latest };
+	};
 	const shownError = $derived(
-		(refused && refused.on === line ? refused.message : '') || serverError || ''
+		(refused && refused.on === line && refused.n === refusals.latest ? refused.message : '') ||
+			serverError ||
+			''
 	);
 	let dueDate = $state('');
 	/** The amount being saved: Enter submits the form and the change event would submit it again. */
@@ -64,7 +82,7 @@
 			sending = null;
 			const message = notSaved(result);
 			if (message) {
-				refused = { message, on: line };
+				refuse(message);
 				ondraft(null);
 				return;
 			}
@@ -82,13 +100,27 @@
 			return async ({ result }) => {
 				const message = notSaved(result);
 				if (message) {
-					refused = { message, on: line };
+					refuse(message);
 					return;
 				}
 				await refresh(result);
 				if (result.type === 'success') after?.();
 			};
 		};
+
+	/** Remove an item (not a bill): as `save`, then the sheet is told what went. */
+	const remove: SubmitFunction = (input) => {
+		const gone = line;
+		return save(() => onremoved?.(gone))(input);
+	};
+
+	// An amount typed before the page was ready is kept by the binding (as a draft); if the person
+	// has already left the field, its change event is gone, so save it now.
+	let amountInput = $state<HTMLInputElement>();
+	onMount(() => {
+		if (!amountInput || amountInput === document.activeElement) return;
+		if (amountInput.value !== centsToInput(line.amountMinor)) amountInput.form?.requestSubmit();
+	});
 
 	const submitForm = (e: Event) => (e.currentTarget as HTMLInputElement).form?.requestSubmit();
 
@@ -129,16 +161,14 @@
 					autocomplete="off"
 					aria-label="Amount for {line.label}"
 					aria-invalid={shownError ? 'true' : undefined}
-					value={amountText}
-					oninput={(e) => {
-						refused = null;
-						ondraft(e.currentTarget.value);
-					}}
+					bind:this={amountInput}
+					bind:value={() => amountText, (text) => ondraft(text)}
+					oninput={() => (refused = null)}
 					onchange={submitForm}
 				/>
 			</form>
 			{#if !bill}
-				<form method="POST" action="?/removeLine" use:enhance={save()} class="shrink-0">
+				<form method="POST" action="?/removeLine" use:enhance={remove} class="shrink-0">
 					<input type="hidden" name="id" value={line.id} />
 					<button
 						class="flex h-8 w-8 items-center justify-center rounded-full bg-ground text-sm text-muted hover:bg-danger-tint hover:text-danger"
@@ -197,7 +227,7 @@
 					method="POST"
 					action="?/removeLine"
 					class="mt-3 border-t border-hairline pt-3"
-					use:enhance={save()}
+					use:enhance={remove}
 				>
 					<input type="hidden" name="id" value={line.id} />
 					<button class="text-sm font-bold text-danger hover:underline">Remove from plan</button>

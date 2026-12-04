@@ -13,6 +13,7 @@
 		formId = null,
 		paycheckId = null,
 		error = '',
+		stamp = null,
 		oninput,
 		onsaved
 	}: {
@@ -33,6 +34,8 @@
 		paycheckId?: string | null;
 		/** A refused amount from the draft's "Plan this paycheck". */
 		error?: string;
+		/** The plan's data as loaded: a refused amount's message goes when a later save brings new data. */
+		stamp?: unknown;
 		/** Called as the amount is typed (a refused amount's message then goes). */
 		oninput?: () => void;
 		/**
@@ -56,8 +59,8 @@
 	const pct = (cents: number) => `${Math.max(0, (cents / scale) * 100)}%`;
 
 	/** A refused amount on a saved plan: shown here, in the pinned bar, under the field (A17). */
-	let saveError = $state('');
-	const shownError = $derived(saveError || error);
+	let refused = $state.raw<{ message: string; on: unknown } | null>(null);
+	const shownError = $derived((refused && refused.on === stamp ? refused.message : '') || error);
 
 	const submitForm = (e: Event) => (e.currentTarget as HTMLInputElement).form?.requestSubmit();
 
@@ -71,11 +74,11 @@
 			sending = null;
 			const message = notSaved(result);
 			if (message) {
-				saveError = message;
+				refused = { message, on: stamp };
 				onsaved?.(sent, false);
 				return;
 			}
-			saveError = '';
+			refused = null;
 			// Not enhance's update(): its focus reset would blur the field the person moved on to.
 			await refresh(result);
 			onsaved?.(sent, true);
@@ -150,7 +153,7 @@
 			required
 			bind:value={amountText}
 			oninput={() => {
-				saveError = '';
+				refused = null;
 				oninput?.();
 			}}
 			onchange={paycheckId ? submitForm : undefined}

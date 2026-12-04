@@ -17,10 +17,24 @@
 	const SUGGESTIONS = ['Rent', 'Phone', 'Gym', 'Netflix', 'Spotify'];
 
 	let frequency = $state('biweekly');
+	let anchorDate = $state('');
+	// Twice a month: the two days follow the payday typed until the person edits them.
+	let semiDay1 = $state(1);
+	let semiDay2 = $state(15);
+	let semiEdited = false;
+	// The payday typed is one of the two: the 9th gives the 9th and 15th, the 20th the 15th and 20th.
+	$effect(() => {
+		if (frequency !== 'semimonthly' || semiEdited) return;
+		const d = Number(anchorDate.slice(8, 10));
+		if (!d) return;
+		[semiDay1, semiDay2] = d < 15 ? [d, 15] : d > 15 ? [15, d] : [1, 15];
+	});
 	let bills = $state<BillRow[]>([]);
 	let savings = $state<SavingsRow[]>([]);
 	let debts = $state<DebtRow[]>([]);
 	let busy = $state(false);
+	/** The request itself failed (a dropped connection, a server error): say so and keep the form. */
+	let sendError = $state('');
 
 	let nextKey = 0;
 	const nameInputs: Record<number, HTMLInputElement> = {};
@@ -60,8 +74,13 @@
 		class="space-y-4"
 		use:enhance={() => {
 			busy = true;
-			return async ({ update }) => {
+			sendError = '';
+			return async ({ result, update }) => {
 				busy = false;
+				if (result.type === 'error') {
+					sendError = 'Could not finish setup. Check your connection and try again.';
+					return;
+				}
 				await update({ reset: false });
 			};
 		}}
@@ -76,6 +95,7 @@
 						id="w-anchor"
 						name="anchorDate"
 						type="date"
+						bind:value={anchorDate}
 						required
 						aria-describedby="w-anchor-hint"
 					/>
@@ -128,7 +148,8 @@
 								type="number"
 								min="1"
 								max="31"
-								value="1"
+								bind:value={semiDay1}
+								oninput={() => (semiEdited = true)}
 							/>
 						</div>
 						<div>
@@ -140,7 +161,8 @@
 								type="number"
 								min="1"
 								max="31"
-								value="15"
+								bind:value={semiDay2}
+								oninput={() => (semiEdited = true)}
 							/>
 						</div>
 					</div>
@@ -185,7 +207,8 @@
 									required={started}
 								/>
 							</div>
-							<div>
+							<!-- Below 360px the date gets its own line, so the whole date shows. -->
+							<div class="max-[360px]:col-span-2">
 								<label class="label" for="w-bill-amount-{row.key}">
 									<span class="sr-only">Bill amount</span><span aria-hidden="true">Amount</span>
 								</label>
@@ -200,7 +223,7 @@
 									required={named}
 								/>
 							</div>
-							<div>
+							<div class="max-[360px]:order-last max-[360px]:col-span-3">
 								<label class="label" for="w-bill-date-{row.key}">
 									<span class="sr-only">Next charge date</span><span aria-hidden="true"
 										>Next charge</span
@@ -349,7 +372,11 @@
 		</details>
 
 		<!-- Next to the button, so a refused setup says why where the person just tapped. -->
-		{#if form?.error}<p class="error" role="alert">{form.error}</p>{/if}
+		{#if sendError}
+			<p class="error" role="alert">{sendError}</p>
+		{:else if form?.error}
+			<p class="error" role="alert">{form.error}</p>
+		{/if}
 		<button class="btn w-full" disabled={busy}>Finish setup</button>
 	</form>
 

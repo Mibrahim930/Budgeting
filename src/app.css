@@ -35,6 +35,23 @@
 	body {
 		@apply bg-ground text-ink antialiased;
 	}
+	/* A control that takes focus scrolls clear of the phone tab bar and of the sheet's pinned bar. */
+	@media (width < 48rem) {
+		html {
+			scroll-padding-bottom: 6rem;
+		}
+	}
+	html:has([data-testid='summary-bar']) {
+		scroll-padding-top: 9.5rem;
+	}
+	@media (width >= 48rem) {
+		html {
+			scroll-padding-top: 4rem;
+		}
+		html:has([data-testid='summary-bar']) {
+			scroll-padding-top: 12.5rem;
+		}
+	}
 }
 
 @layer components {

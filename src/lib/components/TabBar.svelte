@@ -11,6 +11,7 @@
 	}: { tabs: Link[]; more: Group[]; isActive: (href: string) => boolean } = $props();
 
 	let moreOpen = $state(false);
+	let moreEl = $state<HTMLElement>();
 	const moreActive = $derived(more.some((g) => g.links.some((l) => isActive(l.href))));
 
 	afterNavigate(() => {
@@ -21,6 +22,9 @@
 <svelte:window
 	onkeydown={(e) => {
 		if (e.key === 'Escape') moreOpen = false;
+	}}
+	onclick={(e) => {
+		if (moreOpen && !moreEl?.contains(e.target as Node)) moreOpen = false;
 	}}
 />
 
@@ -41,7 +45,7 @@
 				aria-current={active ? 'page' : undefined}>{tab.label}</a
 			>
 		{/each}
-		<details bind:open={moreOpen} class="relative">
+		<details bind:open={moreOpen} bind:this={moreEl} class="relative">
 			<summary
 				class="flex min-h-11 cursor-pointer list-none items-center justify-center rounded-[13px] [&::-webkit-details-marker]:hidden {moreActive ||
 				moreOpen

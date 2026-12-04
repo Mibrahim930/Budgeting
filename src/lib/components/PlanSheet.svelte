@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import type { SubmitFunction } from '@sveltejs/kit';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { centsToInput, formatMoney, parseItemAmount, parseMoney } from '$lib/money';
@@ -18,7 +19,7 @@
 	import CheckOffList from './CheckOffList.svelte';
 	import DueBills from './DueBills.svelte';
 	import PlanItemRow from './PlanItemRow.svelte';
-	import { notSaved, revealAboveTabBar } from './save-in-place';
+	import { notSaved, refresh, revealAboveTabBar } from './save-in-place';
 	import SummaryBar from './SummaryBar.svelte';
 	import type { CategoryGroupOption, HomeLead, RowDrafts } from './types';
 
@@ -164,6 +165,26 @@
 
 	const doneCount = $derived(plan ? plan.totals.doneCount + (plan.incomeConfirmed ? 1 : 0) : 0);
 	const totalCount = $derived(plan ? plan.lines.length + 1 : 0);
+	/**
+	 * The item just removed, kept with the plan data it was removed on: Undo puts it back, and the
+	 * next save anywhere on the sheet brings new data and the offer goes.
+	 */
+	let removed = $state.raw<{ line: LineDetail; on: unknown } | null>(null);
+	const shownRemoved = $derived(removed && removed.on === plan ? removed.line : null);
+	let undoError = $state('');
+	const undoRemove: SubmitFunction = () => {
+		undoError = '';
+		return async ({ result }) => {
+			const refused = notSaved(result, 'Could not put it back');
+			if (refused) {
+				undoError = refused;
+				return;
+			}
+			removed = null;
+			await refresh(result);
+		};
+	};
+
 	/** "Plan this paycheck" refused (an amount that can't be read): shown in the pinned bar. */
 	let startError = $state('');
 
@@ -235,6 +256,7 @@
 		formId={draft ? `start-plan-${uid}` : null}
 		paycheckId={plan?.id ?? null}
 		error={startError}
+		stamp={plan}
 		oninput={() => (startError = '')}
 		onsaved={(sent, ok) => {
 			// The server's value back, unless more was typed since that save was sent.
@@ -293,6 +315,30 @@
 						{billForm}
 					/>
 
+					{#if shownRemoved}
+						{@const r = shownRemoved}
+						<div
+							class="flex items-center gap-3 rounded-control bg-tonal px-3 py-2 text-sm text-ink"
+							role="status"
+						>
+							<p class="min-w-0 grow font-semibold">
+								Removed {r.label ?? 'an item'}, {formatMoney(r.amountMinor)}.
+							</p>
+							<form method="POST" action="?/addLine" use:enhance={undoRemove} class="shrink-0">
+								<input type="hidden" name="paycheckId" value={plan.id} />
+								<input type="hidden" name="kind" value={r.kind} />
+								<input type="hidden" name="label" value={r.label ?? ''} />
+								<input type="hidden" name="amount" value={centsToInput(r.amountMinor)} />
+								<input type="hidden" name="dueDate" value={r.dueDate ?? ''} />
+								<input type="hidden" name="toAccountId" value={r.toAccountId ?? ''} />
+								<input type="hidden" name="fromAccountId" value={r.fromAccountId ?? ''} />
+								<input type="hidden" name="categoryId" value={r.categoryId ?? ''} />
+								<button class="text-sm font-extrabold text-accent underline">Undo</button>
+							</form>
+						</div>
+						{#if undoError}<p class="error" role="alert">{undoError}</p>{/if}
+					{/if}
+
 					<section class="card" aria-labelledby="your-plan-{uid}">
 						<div class="flex items-baseline justify-between gap-3">
 							<h2 id="your-plan-{uid}" class="text-sm font-extrabold">Your plan</h2>
@@ -307,6 +353,10 @@
 										amountText={rows.text(l)}
 										ondraft={(t) => rows.set(l.id, t)}
 										serverError={rows.error(l.id)}
+										onremoved={(gone) => {
+											undoError = '';
+											removed = { line: gone, on: plan };
+										}}
 										from={plan.date}
 										until={plan.windowEnd}
 										{today}
@@ -455,8 +505,9 @@
 						editOpen = true;
 						const newDate = String(formData.get('date') ?? '') || date;
 						return async ({ result, update }) => {
-							if (result.type === 'failure') {
-								editError = String(result.data?.error ?? 'Could not save');
+							const refused = notSaved(result);
+							if (refused) {
+								editError = refused;
 								return;
 							}
 							if (result.type !== 'success' || !result.data?.moved) return update({ reset: false });
@@ -522,7 +573,13 @@
 					class="mt-4 border-t border-hairline pt-4"
 					use:enhance={({ cancel }) => {
 						// Asked inside enhance: its fetch ignores a submit event's preventDefault.
-						if (!confirm('Delete this plan? Its items go with it.')) cancel();
+						if (!confirm('Delete this plan? Its items go with it.')) return cancel();
+						editError = '';
+						return async ({ result, update }) => {
+							const refused = notSaved(result, 'Could not delete');
+							if (refused) editError = refused;
+							else await update();
+						};
 					}}
 				>
 					<input type="hidden" name="paycheckId" value={plan.id} />

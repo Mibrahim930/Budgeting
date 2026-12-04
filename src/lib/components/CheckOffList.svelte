@@ -6,6 +6,7 @@
 	import { dayLabelFor, monthName } from '$lib/planner/describe';
 	import type { LineDetail, PaycheckDetail } from '$lib/server/repo/paychecks';
 	import Money from './Money.svelte';
+	import { refresh } from './save-in-place';
 
 	// Check off mode (spec 4.3): the only place money is recorded. Only the box toggles; each tick
 	// says what it recorded, with an Undo.
@@ -39,12 +40,22 @@
 	let status = $state<{ message: string; undo: Undo | null } | null>(null);
 	let error = $state('');
 
+	/** Boxes with a tick on its way: a second tap is ignored rather than sent as a second tick. */
+	const pending = new WeakSet<HTMLFormElement>();
+	let list = $state<HTMLElement>();
 	/** A tick: say what it recorded; a refusal puts the box back and says why. */
-	const tickBox: SubmitFunction = ({ formElement }) => {
+	const tickBox: SubmitFunction = ({ formElement, cancel }) => {
+		const box = formElement.querySelector<HTMLInputElement>('input[type="checkbox"]');
+		if (pending.has(formElement)) {
+			// Put the box back as the first tap left it.
+			if (box) box.checked = !box.checked;
+			return cancel();
+		}
+		pending.add(formElement);
 		error = '';
-		return async ({ result, update }) => {
+		return async ({ result }) => {
+			pending.delete(formElement);
 			if (result.type === 'failure' || result.type === 'error') {
-				const box = formElement.querySelector<HTMLInputElement>('input[type="checkbox"]');
 				if (box) box.checked = !box.checked;
 				error =
 					result.type === 'failure'
@@ -52,7 +63,8 @@
 						: 'Could not save that';
 				return;
 			}
-			await update({ reset: false });
+			// Not enhance's update(): its focus reset would take focus off the box just ticked.
+			await refresh(result);
 			const data = result.type === 'success' ? result.data : undefined;
 			status =
 				typeof data?.message === 'string'
@@ -61,8 +73,8 @@
 		};
 	};
 	const undoIt: SubmitFunction =
-		() =>
-		async ({ result, update }) => {
+		({ formData }) =>
+		async ({ result }) => {
 			if (result.type === 'failure' || result.type === 'error') {
 				error =
 					result.type === 'failure'
@@ -70,8 +82,13 @@
 						: 'Could not undo that';
 				return;
 			}
-			await update({ reset: false });
+			await refresh(result);
 			status = null;
+			// Undo goes away with its message: focus returns to the box it unticked.
+			const id = String(formData.get('id') ?? formData.get('paycheckId') ?? '');
+			list
+				?.querySelector<HTMLInputElement>(`input[type="checkbox"][data-box="${id}"]`)
+				?.focus({ preventScroll: true });
 		};
 	const keep: SubmitFunction =
 		() =>
@@ -112,7 +129,7 @@
 	{/if}
 	{#if error}<p class="error mt-3" role="alert">{error}</p>{/if}
 
-	<ul class="mt-3 divide-y divide-hairline" aria-label="Plan checklist">
+	<ul class="mt-3 divide-y divide-hairline" aria-label="Plan checklist" bind:this={list}>
 		<li class="flex items-start gap-3 py-3">
 			<form
 				method="POST"
@@ -125,6 +142,7 @@
 					type="checkbox"
 					class={box}
 					aria-label="Paycheck received"
+					data-box={paycheck.id}
 					checked={paycheck.incomeConfirmed}
 					onchange={submitForm}
 				/>
@@ -176,6 +194,7 @@
 						type="checkbox"
 						class={box}
 						aria-label={l.label}
+						data-box={l.id}
 						checked={done}
 						onchange={submitForm}
 					/>

@@ -149,6 +149,29 @@ test('bills are added, listed with their next due date, and edited', async ({ pa
 	await asked;
 	await expect(page).toHaveURL(/\/bills$/);
 	await expect(page.locator('main')).not.toContainText('Lunch club');
+
+	// A bill due today, stopped today: it is still due today, so there is nothing left to stop.
+	await page.getByRole('button', { name: 'Add a bill or subscription' }).click();
+	await page.getByLabel('Name', { exact: true }).fill('Tea club');
+	await page.getByLabel('Amount', { exact: true }).fill('5');
+	await nextCharge.fill(addDays(yesterday, 1));
+	await page.getByRole('radio', { name: 'Every week' }).check();
+	await page.getByRole('button', { name: 'Add bill' }).click();
+	await expect(page.getByRole('status')).toContainText('Tea club added');
+	await billRow(page, 'Tea club').getByRole('link').click();
+	asked = answerDialog(page, true);
+	await page.getByRole('button', { name: 'Stop this bill' }).click();
+	await asked;
+	await expect(page.getByText('Bill stopped. Nothing is due after today.')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Stop this bill' })).toHaveCount(0);
+	await page.reload();
+	await expect(page.getByText('Stops after today.')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Stop this bill' })).toHaveCount(0);
+	asked = answerDialog(page, true);
+	await page.getByRole('button', { name: 'Delete bill' }).click();
+	await asked;
+	await expect(page).toHaveURL(/\/bills$/);
+	await expect(page.locator('main')).not.toContainText('Tea club');
 });
 
 // Part 2 (M5): paycheck plan
@@ -255,6 +278,16 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	await expect(edit.getByRole('alert')).toHaveText('Next payday must be after this one');
 	await expect(edit).toHaveAttribute('open', '');
 	await expect(payday).toHaveValue('2030-01-20');
+	// A save that never reaches the server says so in the same place, and the sheet stays.
+	const droppedEdit = (url: URL) => url.search === '?/updatePaycheck';
+	await page.route(droppedEdit, (route) => route.abort());
+	await payday.fill('2030-01-03');
+	await edit.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(edit.getByRole('alert')).toHaveText(
+		'Could not save. Check your connection and try again.'
+	);
+	await expect(page.getByTestId('plan')).toHaveAttribute('data-paycheck-id', paycheckId);
+	await page.unroute(droppedEdit);
 
 	// New dates that hand home to another payday follow the plan to its own page, with the message.
 	await page.reload();
@@ -272,9 +305,17 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	await expect(saved).toContainText('Netflix is now after your next payday and left this plan.');
 	await expect(page).toHaveURL(new RegExp(`/paychecks/${paycheckId}$`));
 
-	// Cancelling "Delete this plan?" keeps the plan and its items.
+	// Cancelling "Delete this plan?" keeps the plan and its items; so does a delete that fails.
 	await page.goto('/');
 	await page.getByText('Edit dates or note').click();
+	const droppedDelete = (url: URL) => url.search === '?/deletePaycheck';
+	await page.route(droppedDelete, (route) => route.abort());
+	page.once('dialog', (d) => d.accept());
+	await page.getByRole('button', { name: 'Delete this plan' }).click();
+	await expect(edit.getByRole('alert')).toHaveText(
+		'Could not delete. Check your connection and try again.'
+	);
+	await page.unroute(droppedDelete);
 	page.once('dialog', (d) => d.dismiss());
 	await page.getByRole('button', { name: 'Delete this plan' }).click();
 	await page.reload();
@@ -418,6 +459,16 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	await expect(gift.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0);
 	await page.getByRole('button', { name: 'Remove Gift' }).click();
 	await expect(left(page)).toHaveText('$1,734.51');
+	// A removal says what went and can be undone.
+	const removedNote = page.getByRole('status').filter({ hasText: 'Removed Gift, $50.00.' });
+	await expect(removedNote).toBeVisible();
+	await removedNote.getByRole('button', { name: 'Undo' }).click();
+	await expect(page.getByLabel('Amount for Gift')).toHaveValue('50.00');
+	await expect(left(page)).toHaveText('$1,684.51');
+	await expect(removedNote).toHaveCount(0);
+	await page.getByRole('button', { name: 'Remove Gift' }).click();
+	await expect(left(page)).toHaveText('$1,734.51');
+	await expect(removedNote).toBeVisible();
 
 	// A save that never reaches the server says so under the row and keeps the sheet.
 	const dropped = (url: URL) => url.search === '?/updateLine';
@@ -462,9 +513,12 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 			await expect(page.getByRole('status')).toContainText(
 				'Moved $100.00 from Main checking to Emergency'
 			);
+			// The box keeps focus once its tick is saved, and gets it back after Undo.
+			await expect(box).toBeFocused();
 			// Undo takes the tick and the transfer back; ticked again for what follows.
 			await page.getByRole('status').getByRole('button', { name: 'Undo' }).click();
 			await expect(box).not.toBeChecked();
+			await expect(box).toBeFocused();
 			await expect(page.getByRole('status')).toHaveCount(0);
 			await expectBalances(page, { Emergency: '$250.00' });
 			await page.goto(`/paychecks/${paycheckId}`);
@@ -590,6 +644,12 @@ test('with five bills due, the draft collapses them and keeps its button above t
 	expect(button!.y + button!.height).toBeLessThanOrEqual(tabBar!.y);
 	await page.getByRole('button', { name: 'and 2 more, $27.00' }).click();
 	await expect(due).toHaveCount(5);
+	// The phone "More" menu closes when the person taps anywhere else.
+	const tabs = page.getByRole('navigation', { name: 'Main' });
+	await tabs.locator('summary').click();
+	await expect(tabs.getByRole('link', { name: 'All paychecks' })).toBeVisible();
+	await page.getByRole('heading', { level: 1 }).click();
+	await expect(tabs.getByRole('link', { name: 'All paychecks' })).toBeHidden();
 
 	// Hidden rows that are already in another plan add nothing, and say so instead of "$0.00".
 	await page.goto(`/?plan=${day(4)}&next=${day(10)}`);
