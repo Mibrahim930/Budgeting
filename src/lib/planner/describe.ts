@@ -159,7 +159,7 @@ export interface BillAddedText {
 	checkedOff: { paycheckId: string; date: string } | null;
 	/**
 	 * The payday of the next paycheck when `nextDue` comes before it arrives and is in no plan: no
-	 * plan will ever list that charge. Null otherwise.
+	 * plan will ever list that due date. Null otherwise.
 	 */
 	beforePayday: string | null;
 	/** The bill's schedule, to find a due date inside a not-yet-planned paycheck on screen. */
@@ -225,7 +225,7 @@ export function describeBillAdded(
 		facts.push({
 			date: r.nextDue,
 			lead: `Due ${dueDay(r.nextDue)}, before your ${payday} paycheck arrives, so it isn't in any plan.`,
-			also: `It's also due ${dueDay(r.nextDue)}, before your ${payday} paycheck arrives, so that charge isn't in any plan.`
+			also: `It's also due ${dueDay(r.nextDue)}, before your ${payday} paycheck arrives, so that one isn't in any plan.`
 		});
 	}
 

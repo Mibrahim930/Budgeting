@@ -82,7 +82,20 @@ test('a charge added on the calendar lands in the open plan', async ({ page }) =
 	// A bill that joins no plan is still named in a line after the form.
 	await page.getByTestId('day-2030-01-25').click();
 	await expect(page).toHaveURL(/day=2030-01-25/);
+	// On a phone the open form is brought clear of the tab bar, down to "Add bill" (measured without
+	// scrolling to it, as a person sees it).
+	const desktop = page.viewportSize()!;
+	await page.setViewportSize({ width: 390, height: 844 });
 	await agenda.getByRole('button', { name: 'Add a bill on this day' }).click();
+	const addBill = agenda.getByRole('button', { name: 'Add bill', exact: true });
+	await expect(async () => {
+		const box = await addBill.boundingBox();
+		const tabBar = await page.getByRole('navigation', { name: 'Main' }).boundingBox();
+		expect(box && tabBar).toBeTruthy();
+		expect(box!.y).toBeGreaterThanOrEqual(0);
+		expect(box!.y + box!.height).toBeLessThanOrEqual(tabBar!.y);
+	}).toPass({ timeout: 5000 });
+	await page.setViewportSize(desktop);
 	await agenda.getByLabel('Name', { exact: true }).fill('Haircut');
 	await agenda.getByLabel('Amount', { exact: true }).fill('30');
 	await agenda.getByRole('radio', { name: 'Just once' }).check();

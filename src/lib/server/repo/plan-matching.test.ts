@@ -334,7 +334,7 @@ describe('linkLine', () => {
 		refuse(() => linkLine(db, alice, netflix, onCard), 'different account');
 		refuse(() => linkLine(db, alice, netflix, bobs), 'not found');
 		refuse(() => linkLine(db, alice, netflix, 'nope'), 'not found');
-		refuse(() => linkLine(db, alice, netflix, ok, ok), 'isn’t a transfer');
+		refuse(() => linkLine(db, alice, netflix, ok, ok), 'This item isn’t a transfer');
 		refuse(() => linkLine(db, bob, netflix, ok), 'Item not found');
 
 		// Transfer lines need the matching deposit on the target account.
@@ -347,7 +347,7 @@ describe('linkLine', () => {
 
 		// Spending earmarked in checking creates no transaction, so there is nothing to link.
 		const envelope = addLine(db, alice, p, { kind: 'spending', amountMinor: 1549, label: 'Fun' });
-		refuse(() => linkLine(db, alice, envelope, ok), 'nothing to link');
+		refuse(() => linkLine(db, alice, envelope, ok), 'This item has nothing to link');
 
 		// A transaction ticked by another line can't be linked again.
 		linkLine(db, alice, netflix, ok);

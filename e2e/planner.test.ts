@@ -643,6 +643,17 @@ test('a bill is added from the sheet without leaving it, on a draft and on a pla
 	await page.getByLabel('Name', { exact: true }).fill('Rent');
 	await page.getByLabel('Amount', { exact: true }).fill('40');
 	await page.getByLabel('Next charge').fill('2031-03-05');
+	// A refusal is said at the top of the form; with "More options" open that is scrolled up under
+	// the pinned bar by the time "Add bill" is reached, so it is brought back into view.
+	await page.getByText('More options').click();
+	await page.getByLabel('Stops after').fill('2031-03-01');
+	await addBill.click();
+	const refused = page
+		.getByRole('alert')
+		.filter({ hasText: "Stops after can't be before the next charge" });
+	await expect(refused).toBeVisible();
+	await clearOfTabBar(page, refused);
+	await page.getByLabel('Stops after').fill('');
 	await page.getByRole('radio', { name: 'Just once' }).check();
 	await addBill.click();
 

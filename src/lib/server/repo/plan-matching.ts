@@ -321,7 +321,7 @@ export function linkLine(
 		.get();
 	if (!line) throw new ValidationError('Item not found');
 	if (line.status === 'done') throw new ValidationError('This item is already checked off');
-	if (!createsTransaction(line)) throw new ValidationError('This line has nothing to link');
+	if (!createsTransaction(line)) throw new ValidationError('This item has nothing to link');
 	const p = paycheckRow(db, userId, line.paycheckId)!;
 	const from = line.fromAccountId ?? p.accountId;
 
@@ -333,7 +333,7 @@ export function linkLine(
 	let pairUp = false;
 	if (!line.toAccountId) {
 		if (t.transferId) throw new ValidationError('That transaction is a transfer');
-		if (partnerTxnId) throw new ValidationError('This line isn’t a transfer');
+		if (partnerTxnId) throw new ValidationError('This item isn’t a transfer');
 	} else if (t.transferId) {
 		partner = getTransferPartner(db, userId, t);
 		if (partner?.accountId !== line.toAccountId) {

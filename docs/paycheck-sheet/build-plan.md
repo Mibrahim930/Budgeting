@@ -287,6 +287,7 @@ Not in this milestone: anything listed in spec section 8.
 - The desktop header is one row at 768px, 900px and 1280px; Settings and Invites (admin) are visible links; the Advanced pages open from the More menu.
 - Every existing route still opens by URL and by a link somewhere in the navigation, including /reports, /transactions, /import, /rules, /categories and /settings/bank.
 - Searching the rendered home, plan, bills, calendar and welcome screens finds none of: allocate, allocated, Over-allocated, ticked off, Untick, Partly confirmed, charge, 'Pay date', 'line'.
+  - Intended exceptions for 'charge' (spec 4.5 to 4.7 dictate them and the e2e tests assert them): the verb in "What charges you regularly, and when." and "Add the things that charge you regularly: ..." on /bills and in "Bills and subscriptions that charge you on a schedule. ..." on /welcome, and the field label "Next charge" / "Next charge date" in the bill forms, with the two refusals that name that field ("Pick the next charge date", "Stops after can't be before the next charge"). 'charge' as a noun for a bill is not used anywhere else.
 - docs/HANDOFF.md describes the sheet, the new functions and the strings tests rely on.
 - check, lint, unit tests and the full Playwright suite pass.
 

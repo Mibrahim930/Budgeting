@@ -414,6 +414,18 @@ describe('describeBillAdded', () => {
 			},
 			draft,
 			text: "Lunch club added. Due today, before your Fri, Dec 4 paycheck arrives, so it isn't in any plan. It's also due Thu, Dec 10, before your next payday."
+		},
+		{
+			case: 'due inside a late draft on screen, then again before the next paycheck arrives',
+			r: {
+				...gym,
+				name: 'Lunch club',
+				nextDue: '2026-12-08',
+				beforePayday: '2026-12-11',
+				schedule: weekly('2026-12-01')
+			},
+			draft: { date: '2026-11-27', nextDate: '2026-12-04' },
+			text: "Lunch club added. Due Tue, Dec 1, before your next payday. It's also due Tue, Dec 8, before your Fri, Dec 11 paycheck arrives, so that one isn't in any plan."
 		}
 	])('$case', ({ r, draft: shown, text, today: t }) => {
 		expect(describeBillAdded(r, t ?? today, shown)).toBe(text);
