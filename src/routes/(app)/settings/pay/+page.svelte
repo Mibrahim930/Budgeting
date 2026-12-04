@@ -110,7 +110,7 @@
 				id="p-anchor"
 				name="anchorDate"
 				type="date"
-				value={s?.anchorDate ?? data.today}
+				value={data.anchorDate}
 				required
 			/>
 		</div>

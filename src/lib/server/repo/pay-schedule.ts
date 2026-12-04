@@ -1,6 +1,6 @@
-import { dateParts, isDate, makeDate } from '$lib/month';
+import { dateParts, dayDiff, isDate, makeDate } from '$lib/month';
 import { ordinal } from '$lib/planner/describe';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { PAY_FREQUENCIES, paySchedule, type PayFrequency } from '../db/schema';
 import { newId } from '../id';
@@ -57,6 +57,25 @@ export function validatePayRhythm(input: PayScheduleInput) {
 	}
 }
 
+type Rhythm = Pick<PayScheduleRow, 'frequency' | 'anchorDate' | 'semiDay1' | 'semiDay2'>;
+
+/** Whether two schedules give the same paydays (the date typed may be a different one of them). */
+function samePaydays(a: Rhythm, b: Rhythm): boolean {
+	if (a.frequency !== b.frequency) return false;
+	switch (a.frequency) {
+		case 'weekly':
+		case 'biweekly':
+			return dayDiff(a.anchorDate, b.anchorDate) % (a.frequency === 'weekly' ? 7 : 14) === 0;
+		case 'monthly':
+			return dateParts(a.anchorDate).d === dateParts(b.anchorDate).d;
+		case 'semimonthly':
+			return (
+				Math.min(a.semiDay1, a.semiDay2) === Math.min(b.semiDay1, b.semiDay2) &&
+				Math.max(a.semiDay1, a.semiDay2) === Math.max(b.semiDay1, b.semiDay2)
+			);
+	}
+}
+
 /** Create or replace the user's pay schedule. Returns its id. */
 export function upsertPaySchedule(db: Db, userId: string, input: PayScheduleInput): string {
 	validatePayRhythm(input);
@@ -76,7 +95,15 @@ export function upsertPaySchedule(db: Db, userId: string, input: PayScheduleInpu
 	};
 	const existing = getPaySchedule(db, userId);
 	if (existing) {
-		db.update(paySchedule).set(values).where(eq(paySchedule.id, existing.id)).run();
+		// `updatedAt` is when the paydays last changed (plansOffSchedule reads it), on the database's
+		// clock like each plan's `createdAt`; a save that keeps the same paydays leaves it alone.
+		const updatedAt = samePaydays(existing, values)
+			? existing.updatedAt
+			: sql`(unixepoch('subsec') * 1000)`;
+		db.update(paySchedule)
+			.set({ ...values, updatedAt })
+			.where(eq(paySchedule.id, existing.id))
+			.run();
 		return existing.id;
 	}
 	const id = newId();

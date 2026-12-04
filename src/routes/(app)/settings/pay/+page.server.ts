@@ -1,5 +1,6 @@
 import { isActionFailure } from '@sveltejs/kit';
 import { today } from '$lib/month';
+import { paydayOnOrAfter } from '$lib/planner/payday';
 import { getDb } from '$lib/server/db/client';
 import { parsePayScheduleForm } from '$lib/server/forms';
 import { handleValidation, requireUserId } from '$lib/server/page-helpers';
@@ -21,9 +22,19 @@ export const load: PageServerLoad = ({ locals }) => {
 	const depositAccounts = listAccounts(db, userId)
 		.filter((a) => a.type !== 'credit' && a.type !== 'loan')
 		.map((a) => ({ id: a.id, name: a.name }));
+	const todayDate = today();
+	// Twice a month, a saved date that is not one of the two days (allowed before that was checked)
+	// would refuse an unchanged form: the field starts on the next payday instead.
+	const anchorDate = !schedule
+		? todayDate
+		: schedule.frequency === 'semimonthly' &&
+			  paydayOnOrAfter(schedule, schedule.anchorDate) !== schedule.anchorDate
+			? paydayOnOrAfter(schedule, todayDate)
+			: schedule.anchorDate;
 	return {
 		schedule,
-		today: today(),
+		anchorDate,
+		today: todayDate,
 		// Plans a changed schedule left out of step, each with a one-tap move.
 		moves: plansOffSchedule(db, userId),
 		depositAccounts,

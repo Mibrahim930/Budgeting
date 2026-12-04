@@ -1,6 +1,8 @@
+import { eq } from 'drizzle-orm';
 import { beforeAll, expect, it } from 'vitest';
 import { createAuth } from '$lib/server/auth';
 import { getDb } from '$lib/server/db/client';
+import { paySchedule } from '$lib/server/db/schema';
 import { createAccount } from '$lib/server/repo/accounts';
 import { createBill } from '$lib/server/repo/bills';
 import { homeSheet } from '$lib/server/repo/home';
@@ -36,6 +38,7 @@ function event(fields: Record<string, string>): RequestEvent {
 const loaded = () =>
 	load({ locals: { user: { id: userId } } } as unknown as Parameters<typeof load>[0]) as {
 		moves: { id: string; date: string; windowEnd: string; newDate: string; newNextDate: string }[];
+		anchorDate: string;
 	};
 
 it('offers to move a plan a schedule change left out of step, and moves it', async () => {
@@ -94,4 +97,27 @@ it('offers to move a plan a schedule change left out of step, and moves it', asy
 		lead: { kind: 'plan', paycheck: { id: plan } },
 		others: [expect.objectContaining({ kind: 'draft', date: '2026-12-11' })]
 	});
+});
+
+it('starts a twice-a-month date that is not one of the two days on the next payday', async () => {
+	const db = getDb();
+	// Saved before the date had to be one of the two days.
+	db.update(paySchedule)
+		.set({ frequency: 'semimonthly', semiDay1: 1, semiDay2: 15, anchorDate: '2026-11-20' })
+		.where(eq(paySchedule.userId, userId))
+		.run();
+	const { anchorDate } = loaded();
+	expect(anchorDate).toBe('2026-12-15');
+	// Only the take-home pay changed: the form saves.
+	const form = { frequency: 'semimonthly', anchorDate, semiDay1: '1', semiDay2: '15' };
+	expect(await actions.save(event({ ...form, amount: '1100', depositAccountId: '' }))).toEqual({
+		saved: true
+	});
+	// A date the person types still has to be one of the two days; a saved one that is stays.
+	expect(
+		await actions.save(
+			event({ ...form, anchorDate: '2026-12-20', amount: '1100', depositAccountId: '' })
+		)
+	).toMatchObject({ status: 400, data: { error: expect.stringContaining('must be 20') } });
+	expect(loaded().anchorDate).toBe('2026-12-15');
 });

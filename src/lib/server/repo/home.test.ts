@@ -261,6 +261,51 @@ describe('what home shows', () => {
 		});
 	});
 
+	it('leaves alone plans made with the schedule in place: late pay, or a next payday set by hand', async () => {
+		// The database clock stamps the schedule's paydays and each plan; let it move on between them.
+		const later = () => new Promise((r) => setTimeout(r, 5));
+		weekly();
+		await later();
+		// The Dec 11 pay came a day late and was planned on Sat Dec 12; Dec 4's next payday was typed.
+		const late = plan('2026-12-12', '2026-12-18');
+		const short = plan('2026-12-04', '2026-12-10');
+		expect(plansOffSchedule(db, owner, '2026-12-05')).toEqual([]);
+		expect(plansOffSchedule(db, owner, '2026-12-10')).toEqual([]);
+		// Saving the same paydays again (a new amount, another Friday typed) changes nothing.
+		await later();
+		upsertPaySchedule(db, owner, {
+			frequency: 'weekly',
+			amountMinor: 120000,
+			anchorDate: '2026-12-11',
+			depositAccountId: checking
+		});
+		expect(plansOffSchedule(db, owner, '2026-12-05')).toEqual([]);
+		// Changing the paydays offers both.
+		await later();
+		upsertPaySchedule(db, owner, {
+			frequency: 'biweekly',
+			amountMinor: 120000,
+			anchorDate: '2026-12-04',
+			depositAccountId: checking
+		});
+		expect(plansOffSchedule(db, owner, '2026-12-05')).toEqual([
+			{
+				id: short,
+				date: '2026-12-04',
+				windowEnd: '2026-12-10',
+				newDate: '2026-12-04',
+				newNextDate: '2026-12-18'
+			},
+			{
+				id: late,
+				date: '2026-12-12',
+				windowEnd: '2026-12-18',
+				newDate: '2026-12-18',
+				newNextDate: '2027-01-01'
+			}
+		]);
+	});
+
 	it('?plan= opens a plan dated that day, and marks a payday already past as not planned', () => {
 		weekly();
 		const dec4 = plan('2026-12-04', '2026-12-11', true);

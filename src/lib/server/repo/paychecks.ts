@@ -929,6 +929,10 @@ export interface PlanMove {
  * next payday is not the schedule's, or a plan still ahead is not dated on a payday. Without a fix
  * the old window covers a real payday, so home never offers it.
  *
+ * Only plans made no later than the paydays last changed (the schedule's `updatedAt`) are looked
+ * at: a plan made since then has the dates the person chose with this schedule in place, such as
+ * pay that came late or a next payday set by hand, and is left as it is.
+ *
  * A plan still ahead whose paycheck is not received moves to the nearer payday (the earlier one on
  * a tie), unless another plan is dated that day; any other plan keeps its date. Either way the next
  * payday becomes the schedule's next one. Writes nothing; the person moves each with one tap.
@@ -938,8 +942,9 @@ export function plansOffSchedule(db: Db, userId: string, todayDate = today()): P
 	if (!schedule) return [];
 	const rows = db.select().from(paycheck).where(eq(paycheck.userId, userId)).all();
 	const dated = new Set(rows.map((p) => p.date));
+	const changed = schedule.updatedAt.getTime();
 	return rows
-		.filter((p) => windowEnd(p) > todayDate)
+		.filter((p) => windowEnd(p) > todayDate && p.createdAt.getTime() <= changed)
 		.sort((a, b) => a.date.localeCompare(b.date))
 		.flatMap((p): PlanMove[] => {
 			let newDate = p.date;
