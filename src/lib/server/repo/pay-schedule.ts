@@ -1,4 +1,5 @@
-import { isDate } from '$lib/month';
+import { dateParts, isDate, makeDate } from '$lib/month';
+import { ordinal } from '$lib/planner/describe';
 import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { PAY_FREQUENCIES, paySchedule, type PayFrequency } from '../db/schema';
@@ -43,6 +44,15 @@ export function validatePayRhythm(input: PayScheduleInput) {
 		}
 		if (input.semiDay1 === input.semiDay2) {
 			throw new ValidationError('The two paydays must be different days');
+		}
+		// The payday typed must be one of the two, or the schedule would start on another day.
+		const { y, m, d } = dateParts(input.anchorDate);
+		if (
+			![input.semiDay1, input.semiDay2].some((day) => makeDate(y, m, day!) === input.anchorDate)
+		) {
+			throw new ValidationError(
+				`Your payday is on the ${ordinal(d)}, so one of the two days must be ${d}.`
+			);
 		}
 	}
 }

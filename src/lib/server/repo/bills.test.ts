@@ -13,7 +13,14 @@ import {
 	type BillInput
 } from './bills';
 import { listCategories } from './categories';
-import { addLine, confirmLine, createPaycheck, getLine, getPaycheck } from './paychecks';
+import {
+	addLine,
+	confirmLine,
+	createPaycheck,
+	getLine,
+	getPaycheck,
+	updateLine
+} from './paychecks';
 import { ValidationError } from './transactions';
 
 pinToday();
@@ -177,6 +184,7 @@ describe('bills', () => {
 			billId: netflix,
 			plannedPaycheckId: p,
 			plannedPaycheckDate: '2030-01-03',
+			plannedAmountMinor: 1549,
 			categoryName: 'Subscriptions',
 			accountName: 'Checking'
 		});
@@ -185,9 +193,18 @@ describe('bills', () => {
 		expect(marked.find((o) => o.billId === rentId)).toMatchObject({
 			plannedLineId: null,
 			plannedPaycheckId: null,
-			plannedPaycheckDate: null
+			plannedPaycheckDate: null,
+			plannedAmountMinor: null
 		});
 		expect(billsDueBetween(db, user, '2030-01-10', '2030-01-10')).toEqual([]);
+		// An amount changed in the plan is what the plan holds; the bill keeps its own.
+		updateLine(db, user, jan9.plannedLineId!, { amountMinor: 2000 });
+		expect(
+			billsDueBetween(db, user, '2030-01-09', '2030-01-10').map((o) => [
+				o.amountMinor,
+				o.plannedAmountMinor
+			])
+		).toEqual([[1549, 2000]]);
 	});
 
 	it('says which plans an edit changed', () => {
@@ -213,6 +230,48 @@ describe('bills', () => {
 		expect(
 			updateBill(db, user, id, { ...rent(), amountMinor: 125000, dayOfMonth: 5 }).touched.sort()
 		).toEqual([p, q].sort());
+	});
+
+	it('does not plan a paid charge again when the bill day moves afterwards', () => {
+		const p = createPaycheck(db, user, {
+			date: '2029-12-28',
+			amountMinor: 300000,
+			accountId: checking,
+			nextDate: '2030-01-11'
+		});
+		const q = createPaycheck(db, user, {
+			date: '2030-01-11',
+			amountMinor: 300000,
+			accountId: checking,
+			nextDate: '2030-01-25'
+		});
+		const id = createBill(db, user, rent());
+		const [line] = getPaycheck(db, user, p)!.lines;
+		expect(line).toMatchObject({ billId: id, dueDate: '2030-01-01' });
+		confirmLine(db, user, line.id, '2030-01-01');
+
+		// Paid on the 1st, then the bill moves to the 3rd: the paid item still stands for it.
+		expect(updateBill(db, user, id, { ...rent(), dayOfMonth: 3 })).toEqual({ touched: [] });
+		expect(getPaycheck(db, user, p)!.lines.map((l) => [l.dueDate, l.status])).toEqual([
+			['2030-01-01', 'done']
+		]);
+		// Moved into the next plan's window: still no second January item.
+		expect(updateBill(db, user, id, { ...rent(), dayOfMonth: 14 })).toEqual({ touched: [] });
+		expect(getPaycheck(db, user, q)!.lines).toEqual([]);
+	});
+
+	it('moves an unpaid item when the bill day moves', () => {
+		const p = createPaycheck(db, user, {
+			date: '2029-12-28',
+			amountMinor: 300000,
+			accountId: checking,
+			nextDate: '2030-01-11'
+		});
+		const id = createBill(db, user, rent());
+		expect(updateBill(db, user, id, { ...rent(), dayOfMonth: 3 })).toEqual({ touched: [p] });
+		expect(getPaycheck(db, user, p)!.lines.map((l) => [l.dueDate, l.status])).toEqual([
+			['2030-01-03', 'planned']
+		]);
 	});
 
 	it('deleting a bill drops planned lines but keeps done ones', () => {

@@ -69,6 +69,23 @@ export interface PaydayOffer {
 	alternative: { date: string; nextDate: string } | null;
 }
 
+/** Pay that lands up to this many days after its scheduled payday is still that payday's paycheck. */
+export const PAYDAY_SLIP_DAYS = 3;
+
+/**
+ * Whether the scheduled payday `d` counts as planned: a plan's window holds it (spec 5.1), or a
+ * plan is dated a few days after it and before the next scheduled payday (the pay arrived late,
+ * so the person planned it on the day it really came).
+ */
+export function paydayPlanned(s: PayScheduleInput, plans: PlanWindow[], d: string): boolean {
+	const following = nextPayday(s, d);
+	return plans.some(
+		(p) =>
+			(p.date <= d && d < p.windowEnd) ||
+			(p.date > d && p.date < following && dayDiff(d, p.date) <= PAYDAY_SLIP_DAYS)
+	);
+}
+
 /** Guards the "skip planned paydays" loop; no one has this many plans in a row. */
 const MAX_STEPS = 10_000;
 
@@ -82,7 +99,7 @@ const MAX_STEPS = 10_000;
  * and L (if it qualified apart from distance) is the alternative.
  */
 export function paydayToPlan(s: PayScheduleInput, plans: PlanWindow[], today: string): PaydayOffer {
-	const covered = (d: string) => plans.some((p) => p.date <= d && d < p.windowEnd);
+	const covered = (d: string) => paydayPlanned(s, plans, d);
 	const firstOpenFrom = (from: string) => {
 		let d = paydayOnOrAfter(s, from);
 		for (let i = 0; covered(d) && i < MAX_STEPS; i++) d = nextPayday(s, d);

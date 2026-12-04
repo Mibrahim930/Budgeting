@@ -11,6 +11,10 @@
 	 * "hasn't charged yet".
 	 */
 	const notStarted = $derived(data.today < data.bill.startDate);
+	/** Stopped with today as its last due date: still due today, nothing to stop any more. */
+	const stopsToday = $derived(
+		!data.ended && !!data.bill.endedAt && data.bill.endedAt <= data.today
+	);
 
 	// After a save or a stop, bring what it said into view: the message sits above the form, and on a
 	// phone Save is at the bottom of a long page.
@@ -85,7 +89,9 @@
 	/>
 </div>
 
-{#if !data.ended && notStarted}
+{#if stopsToday && !(form && 'ended' in form)}
+	<p class="mt-4 text-sm text-muted">Stops after today.</p>
+{:else if !data.ended && notStarted}
 	<p class="mt-4 text-sm text-muted">
 		{data.bill.name}'s first due date here is {dayLabelFor(
 			data.nextDue ?? data.bill.startDate,
@@ -94,7 +100,7 @@
 	</p>
 {/if}
 <div class="mt-4 flex flex-wrap gap-2">
-	{#if !data.ended && !notStarted}
+	{#if !data.ended && !notStarted && !stopsToday}
 		<form method="POST" action="?/end" use:enhance={confirmStop}>
 			<button class="btn-secondary">Stop this bill</button>
 		</form>

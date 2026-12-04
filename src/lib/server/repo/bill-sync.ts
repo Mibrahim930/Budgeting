@@ -1,5 +1,5 @@
-import { addDays, today as todayDate } from '$lib/month';
-import { nextOccurrences } from '$lib/planner/occurrences';
+import { addDays, dayDiff, today as todayDate } from '$lib/month';
+import { nextOccurrence, nextOccurrences } from '$lib/planner/occurrences';
 import { and, eq } from 'drizzle-orm';
 import type { Db } from '../db/client';
 import { paycheckLine, recurringBill } from '../db/schema';
@@ -31,7 +31,8 @@ const ALL_PLANS = 100_000;
  *   only while it still equals `previous.name` and the amount only while it still equals
  *   `previous.amountMinor`, so a figure typed into a plan survives. Without `previous`, label and
  *   amount are left alone.
- * - Occurrences that aren't in any plan yet are added through `addLine`, earliest plan first.
+ * - Occurrences that aren't in any plan yet are added through `addLine`, earliest plan first. A
+ *   done line whose day is no longer a due date counts as the due date nearest to it.
  * - Done lines are never touched.
  *
  * Returns the added lines and `touched`: ids of plans where a line was added, removed or changed.
@@ -90,14 +91,26 @@ export function syncBillIntoPlans(
 		touched.add(line.paycheckId);
 	}
 
-	const taken = new Set(
-		db
-			.select({ dueDate: paycheckLine.dueDate })
-			.from(paycheckLine)
-			.where(and(eq(paycheckLine.userId, userId), eq(paycheckLine.billId, billId)))
-			.all()
-			.map((r) => r.dueDate)
-	);
+	const lines = db
+		.select({ dueDate: paycheckLine.dueDate, status: paycheckLine.status })
+		.from(paycheckLine)
+		.where(and(eq(paycheckLine.userId, userId), eq(paycheckLine.billId, billId)))
+		.all();
+	const taken = new Set(lines.map((r) => r.dueDate));
+	// A checked-off item whose day is no longer a due date (the bill's day was changed after it was
+	// paid) still stands for that charge: the due date nearest to it is not added a second time.
+	for (const { dueDate, status } of lines) {
+		if (status !== 'done' || !dueDate || isOccurrence(dueDate)) continue;
+		const before = nextOccurrences(bill, addDays(dueDate, -400), dueDate).at(-1);
+		const after = nextOccurrence(bill, dueDate);
+		const nearest =
+			before && after
+				? dayDiff(before, dueDate) <= dayDiff(dueDate, after)
+					? before
+					: after
+				: (before ?? after);
+		if (nearest) taken.add(nearest);
+	}
 	const open = listPaychecks(db, userId, { limit: ALL_PLANS })
 		.filter((p) => p.status !== 'confirmed' && windowEnd(p) > today)
 		.sort((a, b) => a.date.localeCompare(b.date));

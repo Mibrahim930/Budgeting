@@ -222,7 +222,9 @@
 								</span>
 							</div>
 							<span class="shrink-0 font-bold tabular-nums {elsewhere ? 'opacity-60' : 'text-ink'}">
-								<Money cents={b.amountMinor} />
+								<Money
+									cents={elsewhere ? (b.plannedAmountMinor ?? b.amountMinor) : b.amountMinor}
+								/>
 							</span>
 						</li>
 					{/if}

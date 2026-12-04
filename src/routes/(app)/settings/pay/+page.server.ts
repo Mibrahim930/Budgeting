@@ -1,7 +1,9 @@
+import { isActionFailure } from '@sveltejs/kit';
 import { today } from '$lib/month';
 import { getDb } from '$lib/server/db/client';
 import { parsePayScheduleForm } from '$lib/server/forms';
 import { handleValidation, requireUserId } from '$lib/server/page-helpers';
+import { paycheckActions } from '$lib/server/paycheck-actions';
 import { listAccounts } from '$lib/server/repo/accounts';
 import { listCategoryTree } from '$lib/server/repo/categories';
 import {
@@ -9,6 +11,7 @@ import {
 	getPaySchedule,
 	upsertPaySchedule
 } from '$lib/server/repo/pay-schedule';
+import { getPaycheckRow, plansOffSchedule, windowEnd } from '$lib/server/repo/paychecks';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = ({ locals }) => {
@@ -21,6 +24,8 @@ export const load: PageServerLoad = ({ locals }) => {
 	return {
 		schedule,
 		today: today(),
+		// Plans a changed schedule left out of step, each with a one-tap move.
+		moves: plansOffSchedule(db, userId),
 		depositAccounts,
 		defaultIncomeCategoryId: defaultIncomeCategoryId(db, userId),
 		incomeGroups: listCategoryTree(db, userId)
@@ -34,12 +39,21 @@ export const load: PageServerLoad = ({ locals }) => {
 };
 
 export const actions: Actions = {
-	default: async ({ locals, request }) => {
+	save: async ({ locals, request }) => {
 		const userId = requireUserId(locals);
 		const form = await request.formData();
 		return handleValidation(() => {
 			upsertPaySchedule(getDb(), userId, parsePayScheduleForm(form));
 			return { saved: true };
 		});
+	},
+	/** "Move it": give a plan the schedule's dates (bills follow, as when its dates are edited). */
+	movePlan: async (event) => {
+		const userId = requireUserId(event.locals);
+		const id = String((await event.request.clone().formData()).get('paycheckId') ?? '');
+		const result = await paycheckActions.updatePaycheck(event);
+		if (isActionFailure(result)) return result;
+		const p = getPaycheckRow(getDb(), userId, id);
+		return p ? { planMoved: { date: p.date, nextDate: windowEnd(p) } } : {};
 	}
 };

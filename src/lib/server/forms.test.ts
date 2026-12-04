@@ -262,7 +262,7 @@ describe('planner forms', () => {
 				]),
 				bills: JSON.stringify([
 					{ name: ' Gym membership ', amount: '100', nextDate: '2030-01-07' },
-					{ name: '', amount: '40', nextDate: '2030-01-09' },
+					{ name: '  ', amount: '', nextDate: '' },
 					{ name: 'Phone', amount: '$40.50', nextDate: '' }
 				]),
 				frequency: 'biweekly',
@@ -284,7 +284,7 @@ describe('planner forms', () => {
 				semiDay1: null,
 				semiDay2: null
 			},
-			// The nameless row is skipped; a missing date is left for completeOnboarding to refuse.
+			// The empty row is skipped; a missing date is left for completeOnboarding to refuse.
 			bills: [
 				{ name: 'Gym membership', amountMinor: 10000, nextDate: '2030-01-07' },
 				{ name: 'Phone', amountMinor: 4050, nextDate: '' }
@@ -307,6 +307,22 @@ describe('planner forms', () => {
 					})
 				)
 			).toThrow('Enter an amount for Gym');
+		}
+		// A row with an amount or a date but no name (spaces only) is refused, not dropped.
+		for (const row of [
+			{ name: '   ', amount: '40', nextDate: '' },
+			{ name: '', amount: '', nextDate: '2030-01-09' }
+		]) {
+			expect(() =>
+				parseOnboardingForm(
+					form({
+						frequency: 'weekly',
+						amount: '1',
+						anchorDate: '2030-01-03',
+						bills: JSON.stringify([row])
+					})
+				)
+			).toThrow('Give the bill a name');
 		}
 		expect(() =>
 			parseOnboardingForm(form({ savings: '{nope', amount: '1', frequency: 'weekly' }))

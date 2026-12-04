@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import CategorySelect from '$lib/components/CategorySelect.svelte';
 	import { centsToInput } from '$lib/money';
+	import { dayLabelFor } from '$lib/planner/describe';
 
 	let { data, form } = $props();
 
@@ -19,17 +20,52 @@
 	const initial = seed();
 	let frequency = $state(initial.frequency);
 	let incomeCategoryId = $state(initial.incomeCategoryId);
+
+	const day = (d: string) => dayLabelFor(d, data.today);
 </script>
 
 <a href="/settings" class="link text-sm">← Settings</a>
 <h1 class="mb-1 display">Pay schedule</h1>
 <p class="mb-4 text-sm text-muted">
-	Used to predict your next payday, pre-fill new paychecks and find the bills due before the next
-	one. You still type the exact amount and date for every paycheck.
+	Used to work out your next payday, start each plan with your usual amount, and find the bills due
+	before the next payday. You can change the amount and dates on any paycheck.
 </p>
+
+{#if form?.planMoved}
+	<p class="mb-4 rounded-control bg-good-tint px-3 py-2 text-sm text-good" role="status">
+		Plan moved. It now runs from {day(form.planMoved.date)} to {day(form.planMoved.nextDate)}.
+	</p>
+{/if}
+{#if data.moves.length}
+	<!-- After a schedule change: a plan whose dates no longer match would hide a real payday. -->
+	<ul class="mb-4 space-y-2" aria-label="Plans that don't match this schedule">
+		{#each data.moves as m (m.id)}
+			<li class="rounded-control bg-warning-tint px-3 py-2 text-sm text-warning-ink">
+				<form
+					method="POST"
+					action="?/movePlan"
+					class="flex flex-wrap items-center gap-x-3 gap-y-2"
+					use:enhance={() =>
+						async ({ update }) =>
+							update({ reset: false })}
+				>
+					<input type="hidden" name="paycheckId" value={m.id} />
+					<input type="hidden" name="date" value={m.newDate} />
+					<input type="hidden" name="nextDate" value={m.newNextDate} />
+					<p class="min-w-0 grow">
+						Your {day(m.date)} plan still runs to {day(m.windowEnd)}. Move it to {day(m.newDate)}
+						to {day(m.newNextDate)}?
+					</p>
+					<button class="btn-secondary btn-sm shrink-0">Move it</button>
+				</form>
+			</li>
+		{/each}
+	</ul>
+{/if}
 
 <form
 	method="POST"
+	action="?/save"
 	use:enhance={() =>
 		async ({ update }) =>
 			update({ reset: false })}
@@ -112,9 +148,9 @@
 				class="input"
 				id="p-deposit"
 				name="depositAccountId"
-				value={s?.depositAccountId ?? data.depositAccounts[0]?.id ?? ''}
+				value={s ? (s.depositAccountId ?? '') : (data.depositAccounts[0]?.id ?? '')}
 			>
-				<option value="">Choose when creating each paycheck</option>
+				<option value="">Your first checking account</option>
 				{#each data.depositAccounts as a (a.id)}<option value={a.id}>{a.name}</option>{/each}
 			</select>
 		</div>

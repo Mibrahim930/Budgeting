@@ -5,7 +5,7 @@ import { createAccount } from './accounts';
 import { createBill, listBills } from './bills';
 import { homeSheet, type HomeSheet } from './home';
 import { upsertPaySchedule } from './pay-schedule';
-import { createPaycheck } from './paychecks';
+import { confirmIncome, createPaycheck, plansOffSchedule, updatePaycheck } from './paychecks';
 
 pinToday();
 
@@ -183,6 +183,82 @@ describe('what home shows', () => {
 			expect.objectContaining({ kind: 'plan', id: dec11 }),
 			expect.objectContaining({ kind: 'draft', date: '2026-12-18', billCount: 0 })
 		]);
+	});
+
+	it('a plan for pay that comes a day late stands for that payday', () => {
+		weekly();
+		createBill(db, owner, {
+			name: 'Phone',
+			amountMinor: 4000,
+			frequency: 'once',
+			startDate: '2026-12-11',
+			accountId: checking
+		});
+		const dec4 = plan('2026-12-04', '2026-12-11', true);
+		// The Dec 11 pay comes on Sat Dec 12, and was planned for that day.
+		const dec12 = plan('2026-12-12', '2026-12-18');
+		for (const now of ['2026-12-10', '2026-12-11']) {
+			const s = sheet(now);
+			expect(s.lead).toMatchObject({
+				kind: 'plan',
+				paycheck: { id: dec12 },
+				dueBeforePayday: [{ name: 'Phone', dueDate: '2026-12-11' }]
+			});
+			// No draft for Fri Dec 11; the next payday offered is Dec 18.
+			expect(s.others.map((o) => [o.kind, o.date])).toEqual([
+				...(now === '2026-12-10' ? [['plan', '2026-12-04']] : []),
+				['draft', '2026-12-18']
+			]);
+		}
+		// Further out the Dec 4 plan leads; Phone is listed once, on the Dec 12 row.
+		const s = sheet('2026-12-08');
+		expect(s.lead).toMatchObject({ kind: 'plan', paycheck: { id: dec4 } });
+		expect(s.others).toEqual([
+			expect.objectContaining({
+				kind: 'plan',
+				id: dec12,
+				dueBeforePayday: [expect.objectContaining({ name: 'Phone' })]
+			}),
+			expect.objectContaining({ kind: 'draft', date: '2026-12-18', billCount: 0 })
+		]);
+	});
+
+	it('a schedule change that moves paydays offers to move the plans it left out of step', () => {
+		// Set up as Saturday pay; the Dec 5 plan runs to Dec 12. Pay is really on Fridays.
+		upsertPaySchedule(db, owner, {
+			frequency: 'weekly',
+			amountMinor: 100000,
+			anchorDate: '2026-12-05',
+			depositAccountId: checking
+		});
+		const dec5 = plan('2026-12-05', '2026-12-12', true);
+		expect(plansOffSchedule(db, owner, '2026-12-03')).toEqual([]);
+		weekly();
+		// Still ahead: it moves to the nearer Friday.
+		expect(plansOffSchedule(db, owner, '2026-12-03')).toEqual([
+			{
+				id: dec5,
+				date: '2026-12-05',
+				windowEnd: '2026-12-12',
+				newDate: '2026-12-04',
+				newNextDate: '2026-12-11'
+			}
+		]);
+		// Received, it keeps its date; only its next payday follows the schedule.
+		confirmIncome(db, owner, dec5);
+		expect(plansOffSchedule(db, owner, '2026-12-03')).toEqual([
+			expect.objectContaining({ newDate: '2026-12-05', newNextDate: '2026-12-11' })
+		]);
+		// Already current (Thu Dec 10): the old window hides the Dec 11 payday until it is moved.
+		expect(sheet('2026-12-10').lead).toMatchObject({ kind: 'plan', paycheck: { id: dec5 } });
+		const [move] = plansOffSchedule(db, owner, '2026-12-10');
+		expect(move).toMatchObject({ newDate: '2026-12-05', newNextDate: '2026-12-11' });
+		updatePaycheck(db, owner, dec5, { nextDate: move.newNextDate });
+		expect(plansOffSchedule(db, owner, '2026-12-10')).toEqual([]);
+		expect(sheet('2026-12-10').lead).toMatchObject({
+			kind: 'draft',
+			draft: { date: '2026-12-11' }
+		});
 	});
 
 	it('?plan= opens a plan dated that day, and marks a payday already past as not planned', () => {

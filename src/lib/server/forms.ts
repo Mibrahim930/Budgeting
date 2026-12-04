@@ -272,7 +272,14 @@ export function parseOnboardingForm(f: FormData): OnboardingInput {
 			semiDay2: pay.semiDay2
 		},
 		bills: jsonRows(f, 'bills')
-			.filter((r) => String(r.name ?? '').trim())
+			.filter((r) => {
+				if (String(r.name ?? '').trim()) return true;
+				// A row with nothing in it is skipped; one with an amount or a date needs its name.
+				if (String(r.amount ?? '').trim() || String(r.nextDate ?? '').trim()) {
+					throw new ValidationError('Give the bill a name');
+				}
+				return false;
+			})
 			.map((r) => {
 				const name = String(r.name).trim();
 				const amountMinor = parseMoney(String(r.amount ?? ''));

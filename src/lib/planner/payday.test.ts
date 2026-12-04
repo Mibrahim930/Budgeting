@@ -4,6 +4,7 @@ import {
 	paydayOnOrAfter,
 	paydayOnOrBefore,
 	paydaysBetween,
+	paydayPlanned,
 	paydayToPlan,
 	type PaydayOffer,
 	type PayScheduleInput,
@@ -271,6 +272,37 @@ describe('paydayToPlan', () => {
 			[dec4, plan('2026-12-11', '2026-12-18')],
 			'2026-12-15',
 			offer('2026-12-18', '2026-12-25')
+		],
+		// Paydays moved from Saturday to Friday: the Sat Dec 5 plan's window hides Fri Dec 11
+		// until its next payday is moved to Dec 11 too.
+		[
+			'Thu Dec 10, a Sat Dec 5 plan running to Sat Dec 12',
+			fridays,
+			[plan('2026-12-05', '2026-12-12')],
+			'2026-12-10',
+			offer('2026-12-18', '2026-12-25')
+		],
+		[
+			'Thu Dec 10, the Sat Dec 5 plan moved to end Fri Dec 11',
+			fridays,
+			[plan('2026-12-05', '2026-12-11')],
+			'2026-12-10',
+			offer('2026-12-11', '2026-12-18')
+		],
+		// Pay that comes a day late: a plan dated Sat Dec 12 is the Dec 11 paycheck.
+		[
+			'Thu Dec 10, Dec 11 pay planned for Dec 12',
+			fridays,
+			[dec4, plan('2026-12-12', '2026-12-18')],
+			'2026-12-10',
+			offer('2026-12-18', '2026-12-25')
+		],
+		[
+			'Fri Dec 11, Dec 11 pay planned for Dec 12',
+			fridays,
+			[dec4, plan('2026-12-12', '2026-12-18')],
+			'2026-12-11',
+			offer('2026-12-18', '2026-12-25')
 		]
 	])('%s', (_, s, plans, today, expected) => {
 		expect(paydayToPlan(s, plans, today)).toEqual(expected);
@@ -283,6 +315,19 @@ describe('paydayToPlan', () => {
 		expect(paydayToPlan(fridays, [plan('2026-12-04', '2026-12-25')], '2026-12-03').date).toBe(
 			'2026-12-25'
 		);
+	});
+
+	it('counts a plan dated up to 3 days after a payday as that payday', () => {
+		expect(paydayPlanned(fridays, [plan('2026-12-14', '2026-12-18')], '2026-12-11')).toBe(true);
+		// 4 days later is another paycheck, not the late one.
+		expect(paydayPlanned(fridays, [plan('2026-12-15', '2026-12-18')], '2026-12-11')).toBe(false);
+		expect(paydayToPlan(fridays, [dec4, plan('2026-12-15', '2026-12-18')], '2026-12-10').date).toBe(
+			'2026-12-11'
+		);
+		// A plan on or after the following payday never covers the one before it.
+		const tuesdays: PayScheduleInput = { frequency: 'weekly', anchorDate: '2026-12-01' };
+		expect(paydayPlanned(fridays, [plan('2026-12-18', '2026-12-25')], '2026-12-11')).toBe(false);
+		expect(paydayPlanned(tuesdays, [plan('2026-12-08', '2026-12-15')], '2026-12-01')).toBe(false);
 	});
 
 	it('never offers a payday before the anchor', () => {

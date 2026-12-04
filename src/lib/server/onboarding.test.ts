@@ -197,11 +197,30 @@ describe('pay schedule', () => {
 			[{ semiDay2: 32 }, '1 to 31'],
 			[{ semiDay2: null }, '1 to 31'],
 			[{ semiDay1: 15, semiDay2: 15 }, 'different'],
-			[{ incomeCategoryId: 'nope' }, 'Unknown category']
+			[{ incomeCategoryId: 'nope' }, 'Unknown category'],
+			[
+				{ anchorDate: '2030-12-31', semiDay1: 1, semiDay2: 15 },
+				'Your payday is on the 31st, so one of the two days must be 31.'
+			]
 		];
 		for (const [patch, message] of cases) {
 			expect(() => upsertPaySchedule(db, alice, { ...base, ...patch })).toThrow(message);
 		}
+	});
+
+	it('takes a twice-a-month payday that falls on one of its two days', () => {
+		// The 31st is clamped to the month's last day, so Feb 28 pays on "the 15th and 31st".
+		for (const anchorDate of ['2030-12-31', '2030-02-28', '2030-01-15']) {
+			expect(() =>
+				upsertPaySchedule(db, alice, { ...base, anchorDate, semiDay1: 15, semiDay2: 31 })
+			).not.toThrow();
+		}
+		expect(() =>
+			completeOnboarding(db, bob, {
+				...example,
+				pay: { ...example.pay, frequency: 'semimonthly', semiDay1: 1, semiDay2: 15 }
+			})
+		).toThrow('one of the two days must be');
 	});
 
 	it('only accepts the user’s own deposit account and category', () => {

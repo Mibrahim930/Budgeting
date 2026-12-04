@@ -285,6 +285,8 @@ export interface BillOccurrence {
 	plannedPaycheckId: string | null;
 	/** The payday of that plan. */
 	plannedPaycheckDate: string | null;
+	/** The amount that plan holds for it (the person may have changed it there). */
+	plannedAmountMinor: number | null;
 }
 
 /** Every bill occurrence due in `[from, to)`, by due date then name, marked when already planned. */
@@ -305,7 +307,8 @@ export function billsDueBetween(
 			paycheckId: paycheckLine.paycheckId,
 			paycheckDate: paycheck.date,
 			billId: paycheckLine.billId,
-			dueDate: paycheckLine.dueDate
+			dueDate: paycheckLine.dueDate,
+			amountMinor: paycheckLine.amountMinor
 		})
 		.from(paycheckLine)
 		.innerJoin(paycheck, and(eq(paycheck.id, paycheckLine.paycheckId), eq(paycheck.userId, userId)))
@@ -336,7 +339,8 @@ export function billsDueBetween(
 				payToAccountName: b.payToAccountName,
 				plannedLineId: line?.id ?? null,
 				plannedPaycheckId: line?.paycheckId ?? null,
-				plannedPaycheckDate: line?.paycheckDate ?? null
+				plannedPaycheckDate: line?.paycheckDate ?? null,
+				plannedAmountMinor: line?.amountMinor ?? null
 			};
 		})
 		.sort((a, c) => a.dueDate.localeCompare(c.dueDate) || a.name.localeCompare(c.name));

@@ -3,7 +3,9 @@ import type { ConfirmResult } from '$lib/planner/describe';
 import { nextOccurrences } from '$lib/planner/occurrences';
 import {
 	nextPayday,
+	paydayOnOrAfter,
 	paydayOnOrBefore,
+	paydayPlanned,
 	paydayToPlan,
 	type PaydayOffer,
 	type PlanWindow
@@ -43,6 +45,11 @@ export type PaycheckStatus = 'planned' | 'partial' | 'confirmed';
 
 const INCOME_PAYEE = 'Paycheck';
 const DEFAULT_WINDOW_DAYS = 14;
+/** The longest a paycheck can cover: a next payday further out is almost surely a typo. */
+const MAX_WINDOW_DAYS = 366;
+/** Whether `nextDate` is a usable next payday for a paycheck on `date`. */
+const nextDateFits = (date: string, nextDate: string) =>
+	nextDate > date && dayDiff(date, nextDate) <= MAX_WINDOW_DAYS;
 
 // ---------------------------------------------------------------------------
 // Paychecks
@@ -94,6 +101,9 @@ function validatePaycheck(db: Db, userId: string, p: PaycheckInput) {
 	if (p.nextDate) {
 		if (!isDate(p.nextDate)) throw new ValidationError('Next payday must be YYYY-MM-DD');
 		if (p.nextDate <= p.date) throw new ValidationError('Next payday must be after this one');
+		if (!nextDateFits(p.date, p.nextDate)) {
+			throw new ValidationError('Pick a next payday within a year of this payday');
+		}
 	}
 }
 
@@ -905,6 +915,46 @@ export function planWindows(db: Db, userId: string): (PlanWindow & { id: string 
 		.map((p) => ({ id: p.id, date: p.date, windowEnd: windowEnd(p) }));
 }
 
+/** A plan that no longer matches the pay schedule, and the dates that would match it. */
+export interface PlanMove {
+	id: string;
+	date: string;
+	windowEnd: string;
+	newDate: string;
+	newNextDate: string;
+}
+
+/**
+ * Plans still running (`windowEnd > today`) that a changed pay schedule leaves out of step: their
+ * next payday is not the schedule's, or a plan still ahead is not dated on a payday. Without a fix
+ * the old window covers a real payday, so home never offers it.
+ *
+ * A plan still ahead whose paycheck is not received moves to the nearer payday (the earlier one on
+ * a tie), unless another plan is dated that day; any other plan keeps its date. Either way the next
+ * payday becomes the schedule's next one. Writes nothing; the person moves each with one tap.
+ */
+export function plansOffSchedule(db: Db, userId: string, todayDate = today()): PlanMove[] {
+	const schedule = getPaySchedule(db, userId);
+	if (!schedule) return [];
+	const rows = db.select().from(paycheck).where(eq(paycheck.userId, userId)).all();
+	const dated = new Set(rows.map((p) => p.date));
+	return rows
+		.filter((p) => windowEnd(p) > todayDate)
+		.sort((a, b) => a.date.localeCompare(b.date))
+		.flatMap((p): PlanMove[] => {
+			let newDate = p.date;
+			if (p.date > todayDate && !p.incomeTxnId && paydayOnOrAfter(schedule, p.date) !== p.date) {
+				const before = paydayOnOrBefore(schedule, p.date);
+				const after = paydayOnOrAfter(schedule, p.date);
+				const nearer = dayDiff(before, p.date) <= dayDiff(p.date, after) ? before : after;
+				if (!dated.has(nearer)) newDate = nearer;
+			}
+			const newNextDate = nextPayday(schedule, newDate);
+			if (newDate === p.date && newNextDate === windowEnd(p)) return [];
+			return [{ id: p.id, date: p.date, windowEnd: windowEnd(p), newDate, newNextDate }];
+		});
+}
+
 /** A paycheck that is not planned yet ends up leading home this many days before its payday. */
 export const PLAN_LEAD_DAYS = 2;
 
@@ -1040,7 +1090,9 @@ export function suggestNextPaycheck(
  * already shows:
  * - when that previous payday is still to come (or is today) and no plan covers it, its own draft
  *   lists those bills and the gap before it, so this list is empty;
- * - a "previous payday" before the schedule's anchor never happened, so it is ignored.
+ * - a "previous payday" before the schedule's anchor never happened, so it is ignored;
+ * - a plan dated after the previous payday and before this one (pay that came late, see
+ *   `paydayPlanned`) raises `from` to its date: what is due before it is in its own list.
  *
  * In every case the list looks back at most 14 days (the default window) before the payday, so a
  * payday weeks ahead (no schedule, a first payday far in the future, a monthly cadence) does not
@@ -1059,11 +1111,13 @@ export function billsDueBeforePayday(
 	if (schedule) {
 		const previous = paydayOnOrBefore(schedule, addDays(payday, -1));
 		if (previous >= schedule.anchorDate) {
-			const covered = planWindows(db, userId).some(
-				(p) => p.date <= previous && previous < p.windowEnd
-			);
+			const plans = planWindows(db, userId);
+			const covered = paydayPlanned(schedule, plans, previous);
 			if (previous >= todayDate && !covered) return [];
 			if (previous > from) from = previous;
+			// A plan dated between the two (pay that came a day or two late) lists what is due
+			// before it itself.
+			for (const p of plans) if (p.date > from && p.date < payday) from = p.date;
 		}
 	}
 	return billsDueBetween(db, userId, from, payday).filter((o) => !o.plannedLineId);
@@ -1083,7 +1137,7 @@ export interface PaycheckDraft extends PaydayOffer {
 
 /**
  * The paycheck home shows before it is planned: the offered payday (or `ask.date`, with
- * `ask.nextDate` when it is later), its bills and the gap. Writes nothing.
+ * `ask.nextDate` when it is later and within a year), its bills and the gap. Writes nothing.
  */
 export function draftPaycheck(
 	db: Db,
@@ -1096,7 +1150,7 @@ export function draftPaycheck(
 	const asked = isDate(ask.date) ? ask.date : null;
 	const date = asked ?? s.date;
 	const nextDate =
-		isDate(ask.nextDate) && ask.nextDate > date
+		isDate(ask.nextDate) && nextDateFits(date, ask.nextDate)
 			? ask.nextDate
 			: date === s.date
 				? s.nextDate

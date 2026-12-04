@@ -303,6 +303,7 @@ describe('paychecks', () => {
 			[{ accountId: 'nope' }, 'Unknown account'],
 			[{ incomeCategoryId: 'nope' }, 'Unknown category'],
 			[{ nextDate: '2030-01-03' }, 'after this one'],
+			[{ nextDate: '2031-01-05' }, 'within a year'],
 			[{ nextDate: 'later' }, 'YYYY-MM-DD']
 		];
 		for (const [patch, message] of cases) {
@@ -419,6 +420,10 @@ describe('paychecks', () => {
 		expect(balance(checking)).toBe(100000);
 		expect(balance(other)).toBe(205050);
 		expect(() => updatePaycheck(db, alice, p, { nextDate: '2030-01-01' })).toThrow('after');
+		// A year typo in the next payday is refused, not filled with years of bills.
+		expect(() => updatePaycheck(db, alice, p, { nextDate: '2062-01-16' })).toThrow(
+			'Pick a next payday within a year of this payday'
+		);
 	});
 
 	it('carries only what the edit changes to a linked bank deposit', () => {
@@ -769,6 +774,10 @@ describe('the draft for a paycheck not planned yet', () => {
 		expect(
 			draftPaycheck(db, bob, '2026-12-03', { date: '2026-11-27', nextDate: '2026-11-20' })
 		).toMatchObject({ nextDate: '2026-12-04', late: true });
+		// Nor is one more than a year out (a typo, or a link with a far date).
+		expect(
+			draftPaycheck(db, bob, '2026-12-03', { date: '2026-12-04', nextDate: '9999-12-31' })
+		).toMatchObject({ nextDate: '2026-12-11' });
 		// On payday there is no gap.
 		expect(draftPaycheck(db, bob, '2026-12-04').dueBeforePayday).toEqual([]);
 	});
@@ -786,7 +795,8 @@ describe('the draft for a paycheck not planned yet', () => {
 		expect(d.billsDue[0]).toMatchObject({
 			name: 'Gym membership',
 			plannedPaycheckId: other,
-			plannedPaycheckDate: '2026-12-01'
+			plannedPaycheckDate: '2026-12-01',
+			plannedAmountMinor: 10000
 		});
 	});
 
