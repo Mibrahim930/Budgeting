@@ -32,6 +32,14 @@
 
 <div class="space-y-4">
 	<section class="card">
+		<h2 class="mb-1 text-sm font-extrabold">Pay schedule</h2>
+		<p class="mb-3 text-sm text-muted">
+			How often you're paid, your typical take-home pay and where it lands.
+		</p>
+		<a class="btn-secondary" href="/settings/pay">Edit pay schedule</a>
+	</section>
+
+	<section class="card">
 		<h2 class="mb-1 text-sm font-extrabold">Account</h2>
 		<p class="text-sm text-muted">{data.user.name} · {data.user.email}</p>
 		<form
@@ -42,28 +50,6 @@
 		>
 			<button class="btn-secondary">Sign out</button>
 		</form>
-	</section>
-
-	<section class="card">
-		<h2 class="mb-1 text-sm font-extrabold">Pay schedule</h2>
-		<p class="mb-3 text-sm text-muted">
-			How often you're paid, your typical take-home pay and where it lands.
-		</p>
-		<a class="btn-secondary" href="/settings/pay">Edit pay schedule</a>
-	</section>
-
-	<section class="card">
-		<h2 class="mb-1 text-sm font-extrabold">Bank sync</h2>
-		<p class="mb-3 text-sm text-muted">
-			Pull transactions from your bank automatically through SimpleFIN.
-		</p>
-		<a class="btn-secondary" href="/settings/bank">Manage bank sync</a>
-	</section>
-
-	<section class="card">
-		<h2 class="mb-1 text-sm font-extrabold">Categories</h2>
-		<p class="mb-3 text-sm text-muted">Add, rename or hide the categories for your spending.</p>
-		<a class="btn-secondary" href="/categories">Manage categories</a>
 	</section>
 
 	<section class="card">
@@ -85,6 +71,22 @@
 			{/each}
 		</ul>
 		<button class="btn-secondary" onclick={addPasskey}>Add a passkey</button>
+	</section>
+
+	<h2 class="px-1 pt-2 text-xs font-extrabold tracking-wider text-muted uppercase">Advanced</h2>
+
+	<section class="card">
+		<h2 class="mb-1 text-sm font-extrabold">Bank sync</h2>
+		<p class="mb-3 text-sm text-muted">
+			Pull transactions from your bank automatically through SimpleFIN.
+		</p>
+		<a class="btn-secondary" href="/settings/bank">Manage bank sync</a>
+	</section>
+
+	<section class="card">
+		<h2 class="mb-1 text-sm font-extrabold">Categories</h2>
+		<p class="mb-3 text-sm text-muted">Add, rename or hide the categories for your spending.</p>
+		<a class="btn-secondary" href="/categories">Manage categories</a>
 	</section>
 
 	<section class="card border-danger-tint">

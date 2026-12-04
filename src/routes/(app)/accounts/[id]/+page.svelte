@@ -11,7 +11,7 @@
 
 <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
 	<div>
-		<a href="/accounts" class="link text-sm">← Accounts</a>
+		<a href="/accounts" class="link text-sm">← Balances</a>
 		<h1 class="display">
 			{data.account.name}
 			{#if data.account.archivedAt}<span class="text-sm font-normal text-muted">(closed)</span>{/if}

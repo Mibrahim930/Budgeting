@@ -20,7 +20,7 @@
 
 <div class="mb-4 flex items-center justify-between">
 	<div>
-		<h1 class="display">Accounts</h1>
+		<h1 class="display">Balances</h1>
 		<p class="text-sm text-muted">Net worth <Money cents={netWorth} /></p>
 	</div>
 	<button class="btn" onclick={() => (showForm = !showForm)}>Add account</button>

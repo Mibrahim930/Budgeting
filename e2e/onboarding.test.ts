@@ -61,7 +61,7 @@ test('a new user is onboarded and lands on the home page', async ({ page }) => {
 	await expect(home.getByText('Nothing is due before Thu, Jan 17, 2030.')).toBeVisible();
 	// The pay schedule exists, so no set-up card.
 	await expect(home.getByText('Set up your pay schedule')).toHaveCount(0);
-	await expect(page.getByRole('link', { name: 'Paychecks', exact: true })).toHaveAttribute(
+	await expect(page.getByRole('link', { name: 'Plan', exact: true })).toHaveAttribute(
 		'aria-current',
 		'page'
 	);
