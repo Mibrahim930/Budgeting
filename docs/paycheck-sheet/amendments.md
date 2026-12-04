@@ -144,3 +144,17 @@ Small finishing items, each with a test where practical:
 - On the calendar at 390x844, opening "Add a bill on this day" must leave the "Add bill" button above the tab bar (use `revealAboveTabBar`, as the sheet does).
 - When a bill is added from a plan that is already checked off, the message must not say "Add it there": on that plan's own page it ends "Tap 'Add it' above if you still need to pay it."
 - After a confirmed "Stop this bill", show one notice, not two: only the green "Bill stopped. Nothing is due after today." until the page is opened again.
+
+## A20 (carried from the final verification) — records two accepted exceptions
+
+- The glossary replaces "charge" as a noun, but the word stays where spec 4.5 to 4.7 dictate it: as a verb ("What charges you regularly, and when.", "Bills and subscriptions that charge you on a schedule."), in the field label "Next charge" (on setup, read out as "Next charge date"), and in the refusals that name that field ("Pick the next charge date", "Pick the next charge date for {name}", "Stops after can't be before the next charge").
+- On a phone, `/paychecks` (All paychecks) lights "All paychecks" under More, while `/paychecks/<id>` lights "Plan", because it is the same sheet as home (spec section 3).
+
+## A21 (from the final review) — behaviour decided while finishing the branch
+
+- **Pay that comes late.** A scheduled payday also counts as planned when a plan is dated up to 3 days after it and before the next scheduled payday (`paydayPlanned`, `PAYDAY_SLIP_DAYS` in `src/lib/planner/payday.ts`). Someone paid a day late who plans on the day the money came is not offered a second plan for the scheduled day; bills due between the two show on that plan's "also due before this paycheck arrives" line. This adds to the definition in spec 5.1.
+- **A next payday at most a year after the payday.** A plan's next payday more than 366 days out is refused ("Pick a next payday within a year of this payday"), and a `?next=` that far out is ignored, so a year typo cannot pull years of bills into one plan.
+- **A pay schedule change with plans in place.** `/settings/pay` lists each plan still running whose dates no longer match the schedule ("Your {day} plan still runs to {day}. Move it to {day} to {day}?") with a one-tap "Move it", which edits the plan's dates as "Edit dates or note" does (spec 5.5). A plan still ahead and not received moves to the nearer payday; any other keeps its payday and takes the schedule's next payday.
+- **Twice a month.** The payday typed must fall on one of the two days ("Your payday is on the 31st, so one of the two days must be 31."); setup fills the two days from the payday until the person edits them.
+- **A paid bill whose day then moves** is not added to a plan a second time: a checked-off item stands for the due date nearest to it.
+- **Removing an item** says "Removed {name}, {amount}." with an Undo that adds it back.

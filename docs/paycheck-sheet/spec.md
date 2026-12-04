@@ -239,4 +239,4 @@ Home silent the day before payday; home stuck on the oldest unticked plan; home 
 
 ## 10. Tests
 
-Unit tests sit next to the code (Vitest). The Playwright specs share one server and database and run in a fixed order (auth, backup, import, onboarding, planner, pwa, then calendar), so every milestone runs the whole suite: `npm run check && npm run lint && npm test && PW_CHROMIUM_PATH=/opt/pw-browsers/chromium npx playwright test`. Never run `playwright install`. Role-name locators match substrings, so use `exact: true` for "Bills", "Paychecks", "Plan", "Add" and "Amount".
+Unit tests sit next to the code (Vitest). The Playwright specs share one server and database and run in a fixed order (auth, backup, categories, import, onboarding, planner, pwa, then calendar), so every milestone runs the whole suite: `npm run check && npm run lint && npm test && PW_CHROMIUM_PATH=/opt/pw-browsers/chromium npx playwright test`. Never run `playwright install`. Role-name locators match substrings, so use `exact: true` for "Bills", "Paychecks", "Plan", "Add" and "Amount".

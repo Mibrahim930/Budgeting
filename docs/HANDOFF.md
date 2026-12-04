@@ -24,7 +24,7 @@ At the time of writing `main` and the Railway branch were both at `41dedfd`, and
 **Health checks to run first** (from a clone, after `npm ci`):
 
 ```sh
-npm run check && npm run lint && npm test          # 501 unit tests at last count
+npm run check && npm run lint && npm test          # 513 unit tests at last count
 PW_CHROMIUM_PATH=/opt/pw-browsers/chromium npx playwright test   # 17 browser tests; never run `playwright install`
 curl -s https://budgeting-production-e9dd.up.railway.app/healthz   # "ok" (see section 6 about network access)
 ```
@@ -78,6 +78,7 @@ Stack: SvelteKit 2, Svelte 5 (runes), TypeScript, Tailwind v4 (tokens in `src/ap
 - Variables that exist on the service (names only): `APP_TIMEZONE`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `DATA_ENCRYPTION_KEY`, `ORIGIN`, `PORT`. `ORIGIN` and `BETTER_AUTH_URL` must be the full `https://...` URL. `list-variables` on the Railway tools returns values in plaintext: avoid it.
 - Railway builds the **repository's original branch** (`claude/vibrant-galileo-bo0ndu`); the owner could not change that setting. So `.github/workflows/ci.yml` has a final job, `deploy-branch`, that runs only on `main` after `check` and `docker` pass and fast-forwards that branch to `main`. Merging to `main` therefore deploys, but only green builds do.
 - A commit whose message contains `[skip ci]` skips CI, so it does **not** redeploy. Use it for documentation-only commits (this file was added that way).
+- Merge pull requests with a merge commit, as PRs 1 to 3 were. A squash merge copies the branch's commit subjects into one commit on `main`; if any of them contains `[skip ci]` (`claude/paycheck-sheet` has four), CI does not run and nothing deploys.
 - The service builds **our `Dockerfile`** (checked in the build log: `COPY litestream.yml`, `COPY scripts/start.sh` stages), even though the service config shows a stale "RAILPACK" label. The Dockerfile sets `DATABASE_PATH=/data/budget.db`, so the SQLite file is on the persistent volume. `railway.json` configures the health check (`/healthz`) and one replica.
 - **Backups:** `LITESTREAM_BUCKET` is not set, so `scripts/start.sh` runs without Litestream and logs "running WITHOUT backups". The only backup is the admin page's "Download a backup now" button (Invites page). Restore steps are in `docs/go-live.md` (Path A, step 7). Adding continuous backups to Cloudflare R2 needs only the `LITESTREAM_*` variables, no code change (Path B in the same file).
 - Fly.io (Path B in `docs/go-live.md`, `fly.toml`) was written and tested in CI but **never deployed**.
@@ -91,6 +92,7 @@ Stack: SvelteKit 2, Svelte 5 (runes), TypeScript, Tailwind v4 (tokens in `src/ap
 | Direct commits to `main` | Railway target (`railway.json`), admin backup download, `npm run setup`, Fly app naming and runbook, the CI `deploy-branch` job. |
 | PR #2 | Calendar of recurring charges; bills auto-add to open plans. |
 | PR #3 | "Calm, revised" restyle: tokens, tab bar, ring, donut and rings in reports. |
+| Paycheck sheet (`claude/paycheck-sheet`) | Home becomes one sheet per paycheck: draft preview, "Plan this paycheck", "left to spend", Check off mode, amber bills card, quick bill form, new setup. No migration. |
 
 Older specs: `docs/plan.md` (the planner spec and its addenda; mostly historical now), `docs/research.md` (why this stack), `docs/archive/` (the first plan).
 

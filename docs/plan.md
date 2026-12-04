@@ -1,5 +1,7 @@
 # Plan: Turn "Budgeting" into a paycheck planner
 
+> Superseded for the home, planning, bills and setup screens by docs/paycheck-sheet/spec.md and amendments.md (December 2026). Kept as the record of the original planner; sections that describe `/`, `/paychecks/new`, "Left to allocate" and the "Spending money" line no longer match the app.
+
 > **Status (November 2026):** all seven milestones are implemented and pushed. The verification checklist in §9 was run on the final commit.
 
 ## 1. Context
