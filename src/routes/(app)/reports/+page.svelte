@@ -60,7 +60,7 @@
 					total={latest.amountMinor}
 					label="{dateLabel(latest.date)} paycheck by kind: {KINDS.map(
 						(k) => `${k.label} ${formatMoney(latest.planned[k.key])}`
-					).join(', ')}, unallocated {formatMoney(latest.unallocated)}"
+					).join(', ')}, left to spend {formatMoney(latest.unallocated)}"
 				>
 					<span
 						class="block px-1 font-extrabold tabular-nums {allocatedText.length <= 8
@@ -70,7 +70,7 @@
 								: 'text-[11px]'}">{allocatedText}</span
 					>
 					<span class="mt-1 block text-[10px] leading-tight text-muted"
-						>of {formatMoney(latest.amountMinor)}<br />assigned</span
+						>of {formatMoney(latest.amountMinor)}<br />planned</span
 					>
 				</Donut>
 				<ul class="min-w-0 flex-1 space-y-2 text-xs">
@@ -85,7 +85,7 @@
 					{/each}
 					<li class="flex items-center justify-between gap-2 text-muted">
 						<span class="flex items-center gap-1.5"
-							><span class="h-2.5 w-2.5 shrink-0 rounded-[3px] bg-tonal"></span>Unallocated</span
+							><span class="h-2.5 w-2.5 shrink-0 rounded-[3px] bg-tonal"></span>Left to spend</span
 						>
 						<b class="font-extrabold {latest.unallocated < 0 ? 'text-danger' : ''}"
 							><Money cents={latest.unallocated} /></b
@@ -98,7 +98,7 @@
 		<section class="card-raised">
 			<h2 class="mb-1 text-sm font-extrabold">Latest paycheck</h2>
 			<p class="text-sm text-muted">
-				No paychecks yet. <a class="link" href="/paychecks/new">Plan one</a> to see where it goes.
+				No paychecks yet. <a class="link" href="/">Plan one</a> to see where it goes.
 			</p>
 		</section>
 	{/if}
@@ -223,7 +223,7 @@
 <section class="card mt-4" aria-labelledby="paycheck-breakdown">
 	<h2 id="paycheck-breakdown" class="mb-1 text-sm font-extrabold">Where each paycheck went</h2>
 	<p class="mb-3 text-xs text-muted">
-		Planned amounts per paycheck; the ✓ line underneath is what has been ticked off so far.
+		Planned amounts per paycheck; the ✓ line underneath is what is done so far.
 	</p>
 	{#if data.paychecks.length === 0}
 		<p class="text-sm text-muted">No paychecks yet.</p>
@@ -235,7 +235,7 @@
 				>
 			{/each}
 			<span class="flex items-center gap-1.5"
-				><span class="h-2.5 w-2.5 rounded-[3px] bg-tonal"></span>Unallocated</span
+				><span class="h-2.5 w-2.5 rounded-[3px] bg-tonal"></span>Left to spend</span
 			>
 		</div>
 		<div class="overflow-x-auto">
@@ -247,7 +247,7 @@
 						{#each KINDS as k (k.key)}
 							<th class="pl-2 font-normal">{k.label}</th>
 						{/each}
-						<th class="hidden pl-2 font-normal sm:table-cell">Unallocated</th>
+						<th class="hidden pl-2 font-normal sm:table-cell">Left to spend</th>
 					</tr>
 				</thead>
 				{#each data.paychecks as p (p.id)}
@@ -256,7 +256,7 @@
 						KINDS.reduce((s, k) => s + p.planned[k.key], 0)
 					)}
 					<tbody class="border-t border-hairline">
-						<!-- Phones: date, pay and unallocated get their own line so the money columns fit. -->
+						<!-- Phones: date, pay and what is left get their own line so the money columns fit. -->
 						<tr class="sm:hidden">
 							<td colspan={KINDS.length} class="pt-2">
 								<span class="flex items-baseline justify-between gap-2">
@@ -266,7 +266,7 @@
 									<span class="text-right">
 										<Money cents={p.amountMinor} />
 										<span class="block text-xs {p.unallocated < 0 ? 'text-danger' : 'text-muted'}">
-											{formatMoney(p.unallocated)} unallocated
+											{formatMoney(p.unallocated)} left to spend
 										</span>
 									</span>
 								</span>
@@ -308,7 +308,7 @@
 									role="img"
 									aria-label="{dateLabel(p.date)}: {KINDS.map(
 										(k) => `${k.label} ${formatMoney(p.planned[k.key])}`
-									).join(', ')}, unallocated {formatMoney(p.unallocated)}"
+									).join(', ')}, left to spend {formatMoney(p.unallocated)}"
 								>
 									{#each KINDS as k (k.key)}
 										{#if p.planned[k.key] > 0}

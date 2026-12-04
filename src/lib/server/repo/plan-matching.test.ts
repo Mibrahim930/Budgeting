@@ -260,7 +260,7 @@ describe('linkLine', () => {
 		expect(getLine(db, alice, netflix)!.doneAt).toBeInstanceOf(Date);
 		expect(getTransaction(db, alice, m.txnId)?.categoryId).toBe(cat('Subscriptions'));
 		expect(suggestLineMatches(db, alice, p)).toEqual([]);
-		refuse(() => linkLine(db, alice, netflix, m.txnId), 'already ticked');
+		refuse(() => linkLine(db, alice, netflix, m.txnId), 'already checked off');
 
 		// Unticking unlinks: the transaction stays, the line is planned again.
 		unconfirmLine(db, alice, netflix);
@@ -335,7 +335,7 @@ describe('linkLine', () => {
 		refuse(() => linkLine(db, alice, netflix, bobs), 'not found');
 		refuse(() => linkLine(db, alice, netflix, 'nope'), 'not found');
 		refuse(() => linkLine(db, alice, netflix, ok, ok), 'isn’t a transfer');
-		refuse(() => linkLine(db, bob, netflix, ok), 'Line not found');
+		refuse(() => linkLine(db, bob, netflix, ok), 'Item not found');
 
 		// Transfer lines need the matching deposit on the target account.
 		const out = synced({ accountId: checking, date: '2030-01-03', amountMinor: -10000 });

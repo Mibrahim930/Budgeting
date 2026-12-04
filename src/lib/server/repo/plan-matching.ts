@@ -319,8 +319,8 @@ export function linkLine(
 		.from(paycheckLine)
 		.where(and(eq(paycheckLine.id, lineId), eq(paycheckLine.userId, userId)))
 		.get();
-	if (!line) throw new ValidationError('Line not found');
-	if (line.status === 'done') throw new ValidationError('This line is already ticked');
+	if (!line) throw new ValidationError('Item not found');
+	if (line.status === 'done') throw new ValidationError('This item is already checked off');
 	if (!createsTransaction(line)) throw new ValidationError('This line has nothing to link');
 	const p = paycheckRow(db, userId, line.paycheckId)!;
 	const from = line.fromAccountId ?? p.accountId;

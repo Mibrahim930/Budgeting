@@ -477,10 +477,10 @@ describe('paychecks', () => {
 	it('refuses to delete a paycheck while anything is ticked', () => {
 		const { p, savings } = planExample();
 		confirmLine(db, alice, savings, '2030-01-03');
-		expect(() => deletePaycheck(db, alice, p)).toThrow('Untick everything');
+		expect(() => deletePaycheck(db, alice, p)).toThrow('Uncheck everything');
 		unconfirmLine(db, alice, savings);
 		confirmIncome(db, alice, p);
-		expect(() => deletePaycheck(db, alice, p)).toThrow('Untick everything');
+		expect(() => deletePaycheck(db, alice, p)).toThrow('Uncheck everything');
 		unconfirmIncome(db, alice, p);
 		deletePaycheck(db, alice, p);
 		expect(getPaycheck(db, alice, p)).toBeUndefined();
@@ -951,11 +951,11 @@ describe('lines', () => {
 	it('enforces the per-kind rules', () => {
 		const cases: [Parameters<typeof addLine>[3], string][] = [
 			[{ kind: 'savings', amountMinor: 100 }, 'save into'],
-			[{ kind: 'savings', amountMinor: 100, toAccountId: visa }, 'debt line'],
+			[{ kind: 'savings', amountMinor: 100, toAccountId: visa }, 'payment for cards and loans'],
 			[{ kind: 'savings', amountMinor: 100, toAccountId: checking }, 'different account'],
 			[{ kind: 'debt', amountMinor: 100 }, 'card or loan'],
 			[{ kind: 'debt', amountMinor: 100, toAccountId: emergency }, 'card or loan'],
-			[{ kind: 'spending', amountMinor: 100 }, 'name'],
+			[{ kind: 'spending', amountMinor: 100 }, 'Give this item a name'],
 			[{ kind: 'spending', amountMinor: 100, label: 'x', toAccountId: emergency }, 'cash'],
 			[{ kind: 'spending', amountMinor: -1, label: 'x' }, 'zero or more'],
 			[{ kind: 'spending', amountMinor: 1.5, label: 'x' }, 'zero or more'],
@@ -1017,18 +1017,22 @@ describe('lines', () => {
 		const { savings, netflix } = planExample(p);
 		updateLine(db, alice, savings, { amountMinor: 12000, label: 'Rainy day' });
 		expect(getLine(db, alice, savings)).toMatchObject({ amountMinor: 12000, label: 'Rainy day' });
-		expect(() => updateLine(db, alice, savings, { toAccountId: visa })).toThrow('debt line');
+		expect(() => updateLine(db, alice, savings, { toAccountId: visa })).toThrow(
+			'payment for cards and loans'
+		);
 		updateLine(db, alice, netflix, { amountMinor: 1699 });
 		expect(getLine(db, alice, netflix)).toMatchObject({ amountMinor: 1699, label: 'Netflix' });
 		expect(() => updateLine(db, alice, netflix, { label: ' ' })).toThrow('name');
 
 		confirmLine(db, alice, savings, '2030-01-03');
-		expect(() => updateLine(db, alice, savings, { amountMinor: 1 })).toThrow('Untick');
-		expect(() => removeLine(db, alice, savings)).toThrow('Untick');
+		expect(() => updateLine(db, alice, savings, { amountMinor: 1 })).toThrow(
+			'Uncheck this item before editing'
+		);
+		expect(() => removeLine(db, alice, savings)).toThrow('Uncheck this item before removing');
 		unconfirmLine(db, alice, savings);
 		removeLine(db, alice, savings);
 		expect(getLine(db, alice, savings)).toBeUndefined();
-		expect(() => removeLine(db, alice, savings)).toThrow('Line not found');
+		expect(() => removeLine(db, alice, savings)).toThrow('Item not found');
 	});
 
 	it('pays a bill from the credit card: the card moves, checking does not', () => {
@@ -1137,7 +1141,9 @@ describe('lines', () => {
 		// Reconcile only the savings side of the transfer.
 		db.update(txn).set({ cleared: true }).where(eq(txn.accountId, emergency)).run();
 		reconcileAccount(db, alice, emergency, 35000, { date: '2030-01-05' });
-		expect(() => unconfirmLine(db, alice, savings)).toThrow('reconciled');
+		expect(() => unconfirmLine(db, alice, savings)).toThrow(
+			'That transaction is reconciled, so it can’t be unchecked'
+		);
 		expect(balance(emergency)).toBe(35000);
 		expect(getLine(db, alice, savings)?.status).toBe('done');
 

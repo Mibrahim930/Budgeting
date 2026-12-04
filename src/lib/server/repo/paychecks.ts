@@ -281,7 +281,7 @@ const hasTicks = (db: Db, userId: string, p: PaycheckRow) =>
 export function deletePaycheck(db: Db, userId: string, id: string) {
 	const p = requirePaycheck(db, userId, id);
 	if (hasTicks(db, userId, p)) {
-		throw new ValidationError('Untick everything on this paycheck before deleting it');
+		throw new ValidationError('Uncheck everything on this paycheck before deleting it');
 	}
 	db.transaction((tx) => {
 		tx.delete(paycheckLine)
@@ -321,7 +321,7 @@ export function getLine(db: Db, userId: string, id: string): LineRow | undefined
 
 function requireLine(db: Db, userId: string, id: string): LineRow {
 	const line = getLine(db, userId, id);
-	if (!line) throw new ValidationError('Line not found');
+	if (!line) throw new ValidationError('Item not found');
 	return line;
 }
 
@@ -365,7 +365,8 @@ function resolveLine(
 	switch (input.kind) {
 		case 'savings':
 			if (!to) throw new ValidationError('Choose an account to save into');
-			if (isDebtAccount(to)) throw new ValidationError('Use a debt line for cards and loans');
+			if (isDebtAccount(to))
+				throw new ValidationError('Use a payment for cards and loans, not savings');
 			if (to.id === p.accountId) throw new ValidationError('Choose a different account');
 			break;
 		case 'debt':
@@ -378,12 +379,12 @@ function resolveLine(
 			}
 			break;
 		default:
-			throw new ValidationError('Unknown kind of line');
+			throw new ValidationError('Unknown kind of item');
 	}
 
 	const categoryName = input.categoryId ? getCategory(db, userId, input.categoryId)?.name : null;
 	const fallback = input.kind === 'spending' ? categoryName : to?.name;
-	if (!label && !fallback) throw new ValidationError('Give this line a name');
+	if (!label && !fallback) throw new ValidationError('Give this item a name');
 	// An optional day the item is needed by ("by Mon, Dec 7").
 	const dueDate = input.dueDate || null;
 	if (dueDate && !isDate(dueDate)) throw new ValidationError('Pick a valid day');
@@ -462,11 +463,11 @@ export type LinePatch = Omit<Partial<LineInput>, 'kind' | 'billId'>;
  */
 export function updateLine(db: Db, userId: string, lineId: string, patch: LinePatch) {
 	const line = requireLine(db, userId, lineId);
-	if (line.status === 'done') throw new ValidationError('Untick this line before editing it');
+	if (line.status === 'done') throw new ValidationError('Uncheck this item before editing it');
 	let values: Partial<LineRow>;
 	if (line.kind === 'bill') {
 		const label = patch.label !== undefined ? patch.label?.trim() : line.label;
-		if (!label) throw new ValidationError('Give this line a name');
+		if (!label) throw new ValidationError('Give this item a name');
 		values = { label, amountMinor: checkAmount(patch.amountMinor ?? line.amountMinor) };
 	} else {
 		const p = requirePaycheck(db, userId, line.paycheckId);
@@ -497,7 +498,7 @@ export function updateLine(db: Db, userId: string, lineId: string, patch: LinePa
 /** Remove a planned line. */
 export function removeLine(db: Db, userId: string, lineId: string) {
 	const line = requireLine(db, userId, lineId);
-	if (line.status === 'done') throw new ValidationError('Untick this line before removing it');
+	if (line.status === 'done') throw new ValidationError('Uncheck this item before removing it');
 	db.delete(paycheckLine)
 		.where(and(eq(paycheckLine.id, lineId), eq(paycheckLine.userId, userId)))
 		.run();
@@ -522,7 +523,7 @@ export function allocateLeftover(
 ): string {
 	const p = requirePaycheck(db, userId, paycheckId);
 	const { left } = planTotals(p, listLineRows(db, userId, paycheckId));
-	if (left <= 0) throw new ValidationError('Nothing left to allocate');
+	if (left <= 0) throw new ValidationError('Nothing left to spend');
 	return addLine(db, userId, paycheckId, {
 		kind: 'spending',
 		amountMinor: left,
@@ -539,7 +540,7 @@ export function allocateLeftover(
 function assertNotReconciled(db: Db, userId: string, row: typeof txn.$inferSelect) {
 	const partner = getTransferPartner(db, userId, row);
 	if (row.reconciled || partner?.reconciled) {
-		throw new ValidationError('That transaction is reconciled, so it can’t be unticked');
+		throw new ValidationError('That transaction is reconciled, so it can’t be unchecked');
 	}
 }
 
@@ -619,7 +620,7 @@ export function confirmLine(db: Db, userId: string, lineId: string, date = today
 	const from = line.fromAccountId ?? p.accountId;
 	const when = line.kind === 'bill' ? (line.dueDate ?? date) : date;
 	if ((line.kind === 'savings' || line.kind === 'debt') && !line.toAccountId) {
-		throw new ValidationError('This line’s account no longer exists');
+		throw new ValidationError('This item’s account no longer exists');
 	}
 	const earmarked = line.kind === 'spending' && !line.toAccountId;
 	const records = !earmarked && line.amountMinor > 0;

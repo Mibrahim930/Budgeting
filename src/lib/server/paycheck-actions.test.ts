@@ -91,7 +91,7 @@ it('turns validation errors into 400s', async () => {
 	});
 	expect(res).toMatchObject({ status: 400, data: { error: 'Debt payments go to a card or loan' } });
 	const edit = await post('confirmLine', { id: 'nope' });
-	expect(edit).toMatchObject({ status: 400, data: { error: 'Line not found' } });
+	expect(edit).toMatchObject({ status: 400, data: { error: 'Item not found' } });
 });
 
 it('names the line when an edit is refused', async () => {
