@@ -216,7 +216,7 @@ async function expectBalances(page: Page, balances: Record<string, string>) {
 	}
 }
 
-test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
+test('a paycheck is planned, allocated and ticked off', async ({ page, browser, baseURL }) => {
 	await signIn(page);
 
 	// The old "New paycheck" link lands on the preview of that payday; nothing is saved yet.
@@ -469,6 +469,28 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	await page.getByRole('button', { name: 'Remove Gift' }).click();
 	await expect(left(page)).toHaveText('$1,734.51');
 	await expect(removedNote).toBeVisible();
+	// A double tap on Undo over a slow connection puts the item back once.
+	const slowAdd = (url: URL) => url.search === '?/addLine';
+	await page.route(slowAdd, async (route) => {
+		await new Promise((r) => setTimeout(r, 1200));
+		await route.continue();
+	});
+	const undoPosts: string[] = [];
+	const countUndo = (r: Request) => {
+		if (r.method() === 'POST' && r.url().includes('?/addLine')) undoPosts.push(r.url());
+	};
+	page.on('request', countUndo);
+	await removedNote.getByRole('button', { name: 'Undo' }).dblclick();
+	await expect(removedNote).toHaveCount(0);
+	await expect(page.getByLabel('Amount for Gift')).toHaveCount(1);
+	await expect(left(page)).toHaveText('$1,684.51');
+	page.off('request', countUndo);
+	await page.unroute(slowAdd);
+	expect(undoPosts).toHaveLength(1);
+	await page.reload();
+	await expect(page.getByLabel('Amount for Gift')).toHaveCount(1);
+	await page.getByRole('button', { name: 'Remove Gift' }).click();
+	await expect(left(page)).toHaveText('$1,734.51');
 
 	// A save that never reaches the server says so under the row and keeps the sheet.
 	const dropped = (url: URL) => url.search === '?/updateLine';
@@ -482,6 +504,34 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 
 	// What is not planned is simply left to spend.
 	await expect(page.getByText('Left to spend', { exact: true })).toBeVisible();
+	await expect(left(page)).toHaveText('$1,734.51');
+
+	// A paycheck amount typed before the page is ready, and moved on from, is saved once it is.
+	const slow = await browser.newContext({ baseURL, serviceWorkers: 'block' });
+	const early = await slow.newPage();
+	await signIn(early);
+	const anyScript = '**/*.js';
+	await early.route(anyScript, async (route) => {
+		await new Promise((r) => setTimeout(r, 3000));
+		await route.continue().catch(() => {});
+	});
+	const earlySave = early.waitForResponse((r) => r.url().includes('?/updatePaycheck'));
+	await early.goto(`/paychecks/${paycheckId}`, { waitUntil: 'domcontentloaded' });
+	await early.getByLabel('Paycheck amount').fill('2100');
+	await early.getByLabel('Paycheck amount').press('Tab');
+	await earlySave;
+	await expect(left(early)).toHaveText('$1,834.51');
+	await early.unroute(anyScript);
+	await early.reload();
+	await expect(early.getByLabel('Paycheck amount')).toHaveValue('2100.00');
+	await expect(left(early)).toHaveText('$1,834.51');
+	await slow.close();
+	await page.reload();
+	await expect(page.getByLabel('Paycheck amount')).toHaveValue('2100.00');
+	const restored = page.waitForResponse((r) => r.url().includes('?/updatePaycheck'));
+	await page.getByLabel('Paycheck amount').fill('2000');
+	await page.getByLabel('Paycheck amount').press('Tab');
+	await restored;
 	await expect(left(page)).toHaveText('$1,734.51');
 
 	await openProjection(page);

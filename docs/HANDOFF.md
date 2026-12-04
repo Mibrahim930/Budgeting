@@ -24,7 +24,7 @@ At the time of writing `main` and the Railway branch were both at `41dedfd`, and
 **Health checks to run first** (from a clone, after `npm ci`):
 
 ```sh
-npm run check && npm run lint && npm test          # 513 unit tests at last count
+npm run check && npm run lint && npm test          # 515 unit tests at last count
 PW_CHROMIUM_PATH=/opt/pw-browsers/chromium npx playwright test   # 17 browser tests; never run `playwright install`
 curl -s https://budgeting-production-e9dd.up.railway.app/healthz   # "ok" (see section 6 about network access)
 ```

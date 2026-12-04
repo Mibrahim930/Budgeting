@@ -172,9 +172,14 @@
 	let removed = $state.raw<{ line: LineDetail; on: unknown } | null>(null);
 	const shownRemoved = $derived(removed && removed.on === plan ? removed.line : null);
 	let undoError = $state('');
-	const undoRemove: SubmitFunction = () => {
+	/** An Undo on its way: a second tap must not add the item twice. */
+	let undoing = $state(false);
+	const undoRemove: SubmitFunction = ({ cancel }) => {
+		if (undoing) return cancel();
+		undoing = true;
 		undoError = '';
 		return async ({ result }) => {
+			undoing = false;
 			const refused = notSaved(result, 'Could not put it back');
 			if (refused) {
 				undoError = refused;
@@ -255,6 +260,7 @@
 		received={!!plan?.incomeConfirmed}
 		formId={draft ? `start-plan-${uid}` : null}
 		paycheckId={plan?.id ?? null}
+		savedText={asText(savedAmount)}
 		error={startError}
 		stamp={plan}
 		oninput={() => (startError = '')}
@@ -333,7 +339,10 @@
 								<input type="hidden" name="toAccountId" value={r.toAccountId ?? ''} />
 								<input type="hidden" name="fromAccountId" value={r.fromAccountId ?? ''} />
 								<input type="hidden" name="categoryId" value={r.categoryId ?? ''} />
-								<button class="text-sm font-extrabold text-accent underline">Undo</button>
+								<button
+									class="text-sm font-extrabold text-accent underline disabled:opacity-60"
+									disabled={undoing}>Undo</button
+								>
 							</form>
 						</div>
 						{#if undoError}<p class="error" role="alert">{undoError}</p>{/if}

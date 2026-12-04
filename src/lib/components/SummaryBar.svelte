@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
+	import { onMount } from 'svelte';
 	import { formatMoney } from '$lib/money';
 	import type { PlanSplit } from '$lib/planner/plan-math';
 	import { notSaved, refresh } from './save-in-place';
@@ -12,6 +13,7 @@
 		received = false,
 		formId = null,
 		paycheckId = null,
+		savedText = '',
 		error = '',
 		stamp = null,
 		oninput,
@@ -32,6 +34,8 @@
 		formId?: string | null;
 		/** Saved plan: the amount saves on change through `?/updatePaycheck`. */
 		paycheckId?: string | null;
+		/** Saved plan: the amount as saved, as the field shows it. */
+		savedText?: string;
 		/** A refused amount from the draft's "Plan this paycheck". */
 		error?: string;
 		/** The plan's data as loaded: a refused amount's message goes when a later save brings new data. */
@@ -84,6 +88,14 @@
 			onsaved?.(sent, true);
 		};
 	};
+
+	// An amount typed before the page was ready is kept by the binding; on a saved plan, if the
+	// person has already left the field, its change event is gone, so save it now (as a row does).
+	let amountInput = $state<HTMLInputElement>();
+	onMount(() => {
+		if (!paycheckId || !amountInput || amountInput === document.activeElement) return;
+		if (amountInput.value !== savedText) amountInput.form?.requestSubmit();
+	});
 </script>
 
 <div
@@ -151,6 +163,7 @@
 			placeholder="0.00"
 			aria-label="Paycheck amount"
 			required
+			bind:this={amountInput}
 			bind:value={amountText}
 			oninput={() => {
 				refused = null;
