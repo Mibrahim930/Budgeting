@@ -46,7 +46,7 @@
 	const addDebt = () => debts.push({ name: '', type: 'credit', owed: '' });
 
 	const chip =
-		'relative inline-flex min-h-9 cursor-pointer items-center rounded-full border border-hairline bg-surface px-3 text-xs font-bold whitespace-nowrap text-ink hover:border-accent';
+		'relative inline-flex min-h-11 md:min-h-9 cursor-pointer items-center rounded-full border border-hairline bg-surface px-3 text-xs font-bold whitespace-nowrap text-ink hover:border-accent';
 </script>
 
 <div class="mx-auto max-w-2xl">
@@ -166,6 +166,8 @@
 				<ul class="mb-3 space-y-3">
 					{#each bills as row, i (row.key)}
 						{@const named = !!row.name.trim()}
+						<!-- A row with an amount or a date needs its name, or the server would skip it silently. -->
+						{@const started = !!row.amount.trim() || !!row.nextDate}
 						<li
 							class="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
 						>
@@ -180,6 +182,7 @@
 									bind:this={nameInputs[row.key]}
 									placeholder="e.g. Rent, Gym, Netflix"
 									autocomplete="off"
+									required={started}
 								/>
 							</div>
 							<div>
@@ -213,7 +216,7 @@
 							</div>
 							<button
 								type="button"
-								class="px-2 py-2 text-muted hover:text-danger"
+								class="inline-flex min-h-11 min-w-11 items-center justify-center text-muted hover:text-danger"
 								aria-label="Remove {row.name.trim() || 'bill'}"
 								onclick={() => bills.splice(i, 1)}>✕</button
 							>
@@ -287,7 +290,7 @@
 							</div>
 							<button
 								type="button"
-								class="px-2 py-2 text-muted hover:text-danger"
+								class="inline-flex min-h-11 min-w-11 items-center justify-center text-muted hover:text-danger"
 								aria-label="Remove savings account"
 								onclick={() => savings.splice(i, 1)}>✕</button
 							>
@@ -334,7 +337,7 @@
 							</div>
 							<button
 								type="button"
-								class="px-2 py-2 text-muted hover:text-danger"
+								class="inline-flex min-h-11 min-w-11 items-center justify-center text-muted hover:text-danger"
 								aria-label="Remove debt"
 								onclick={() => debts.splice(i, 1)}>✕</button
 							>

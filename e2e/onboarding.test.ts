@@ -24,6 +24,18 @@ test('a new user is onboarded and lands on the home page', async ({ page }) => {
 	await page.getByLabel('Bill amount').fill('40');
 	await page.getByLabel('Next charge date').fill('2031-06-15');
 
+	// A row with an amount but no name is not skipped in silence: the browser asks for the name.
+	await page.getByRole('button', { name: '+ Add another' }).click();
+	const nameless = page.getByLabel('Bill name').nth(1);
+	await expect(nameless).toBeFocused();
+	await page.getByLabel('Bill amount').nth(1).fill('15.49');
+	await page.getByRole('button', { name: 'Finish setup' }).click();
+	await expect(nameless).toBeFocused();
+	expect(await nameless.evaluate((el: HTMLInputElement) => el.validity.valueMissing)).toBe(true);
+	await expect(page).toHaveURL(/\/welcome$/);
+	await page.getByRole('button', { name: 'Remove bill' }).click();
+	await expect(page.getByLabel('Bill name')).toHaveCount(1);
+
 	// Balances are optional, in a closed section.
 	await page.getByText("Add what's in your accounts (optional)").click();
 	await page.getByLabel('Checking account name').fill('Main checking');

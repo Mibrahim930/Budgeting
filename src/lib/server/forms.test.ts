@@ -305,6 +305,14 @@ describe('planner forms', () => {
 		expect(() =>
 			parseOnboardingForm(form({ savings: '{nope', amount: '1', frequency: 'weekly' }))
 		).toThrow('Invalid form data');
+		// A row that is not an object is refused as bad form data, not left to crash on `r.name`.
+		for (const k of ['bills', 'savings', 'debts']) {
+			for (const rows of ['[null]', '[1]', '["Gym"]', '[[]]']) {
+				expect(() =>
+					parseOnboardingForm(form({ [k]: rows, amount: '1', frequency: 'weekly' }))
+				).toThrow('Invalid form data');
+			}
+		}
 		expect(() =>
 			parseOnboardingForm(form({ checkingBalance: 'abc', amount: '1', frequency: 'weekly' }))
 		).toThrow('valid balance');

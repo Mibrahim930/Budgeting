@@ -21,6 +21,33 @@ test('first visitor creates the admin account, invites a friend', async ({ page 
 	await expect(page.getByRole('heading', { name: 'Create your account' })).toBeVisible();
 	await signUp(page, admin);
 
+	// Before setup the main tabs wait for it; everything else stays open.
+	for (const path of ['/bills', '/calendar', '/paychecks/new']) {
+		await page.goto(path);
+		await expect(page).toHaveURL(/\/welcome$/);
+	}
+	// On a phone the other pages keep the tab bar, but setup draws none; its way out is the
+	// Settings link at its foot. Its tap targets are at least 44px tall.
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.goto('/accounts');
+	await expect(page).toHaveURL(/\/accounts$/);
+	await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
+	await page.goto('/welcome');
+	await expect(page.getByLabel('When is your next payday?')).toBeVisible();
+	await expect(page.getByRole('navigation', { name: 'Main' })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible();
+	await page.getByRole('button', { name: 'Gym', exact: true }).click();
+	for (const target of [
+		page.getByText('Every week', { exact: true }),
+		page.getByRole('button', { name: 'Rent', exact: true }),
+		page.getByRole('button', { name: 'Remove Gym' })
+	]) {
+		const box = await target.boundingBox();
+		expect(box?.height).toBeGreaterThanOrEqual(44);
+		expect(box?.width).toBeGreaterThanOrEqual(44);
+	}
+	await page.setViewportSize({ width: 1280, height: 720 });
+
 	await page.goto('/admin/invites');
 	await page.getByRole('button', { name: 'New invite link' }).click();
 	const link = await page.locator('input[readonly]').inputValue();

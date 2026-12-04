@@ -217,7 +217,9 @@ export function parsePayScheduleForm(f: FormData): PayScheduleInput {
 function jsonRows(f: FormData, k: string): Record<string, string>[] {
 	try {
 		const rows = JSON.parse(str(f, k) || '[]');
-		if (!Array.isArray(rows)) throw new Error();
+		// Each row must be a plain object; `[null]` or `[1]` would otherwise fail on `r.name`.
+		const isRow = (r: unknown) => !!r && typeof r === 'object' && !Array.isArray(r);
+		if (!Array.isArray(rows) || !rows.every(isRow)) throw new Error();
 		return rows;
 	} catch {
 		throw new ValidationError('Invalid form data');
