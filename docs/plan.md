@@ -223,7 +223,7 @@ confirmIncome / unconfirmIncome                                // +amount income
 confirmLine(db, userId, lineId, date) / unconfirmLine
 getPaycheck(db, userId, id): PaycheckDetail                    // lines with names, totals, projected balances, billsDue in the window, spent-so-far per spending line
 listPaychecks(db, userId, { limit = 24 }): PaycheckSummary[]  // status: planned | partial | confirmed
-pickHomePaycheck(summaries, today)                             // pure: first unconfirmed or future plan, else the latest
+pickHomeView(plans, target, today) / pickCurrentPlan(plans, today)  // pure; replaced pickHomePaycheck (see docs/paycheck-sheet/spec.md 5.3)
 suggestNextPaycheck(db, userId, today)                         // from the schedule; skips dates that already have a paycheck
 ```
 Line rules:

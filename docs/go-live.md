@@ -56,11 +56,11 @@ Railway redeploys. Wait for the health check to turn green.
 
 ### 5. First sign-in
 
-Open the address and create your account; the first one becomes the admin. Enter your checking, savings and debt balances and your pay schedule. On your phone, open the same address and choose **Add to Home Screen**.
+Open the address and create your account; the first one becomes the admin. Setup asks when your next payday is, how much and how often you're paid, and which bills and subscriptions come out regularly. Your checking, savings and debt balances are optional: that section can stay closed (a "Checking" account at $0 is created) and balances can be typed in later under **Balances**. Home then shows your next paycheck with the bills due before the payday after it. On your phone, open the same address and choose **Add to Home Screen**.
 
 ### 6. Invite friends
 
-**Invites → New invite link**. Each link works once and expires after 7 days.
+**Invites → New invite link** (on a phone, Invites is under **More**). Each link works once and expires after 7 days.
 
 ### 7. Back up
 
@@ -163,7 +163,7 @@ fly logs --app paycheck-planner            # shows "Listening on" and NOT "runni
 
 ### 4. First sign-in
 
-1. Open `https://paycheck-planner.fly.dev`. The first account created becomes the admin and lands on the setup page: checking balance, savings, debts and pay schedule.
+1. Open `https://paycheck-planner.fly.dev`. The first account created becomes the admin and lands on the setup page: next payday, pay and regular bills first; checking, savings and debt balances are optional.
 2. On a phone, open the same address in Safari or Chrome and choose **Add to Home Screen** to install it as an app.
 3. To bring in friends: **Invites → New invite link**. Each link works once and expires after 7 days.
 
