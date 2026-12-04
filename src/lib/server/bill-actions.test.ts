@@ -307,10 +307,10 @@ describe('addBillFromForm', () => {
 });
 
 describe('stopBill', () => {
-	it('refuses a bill that has not charged yet in plain words, and stops one that has', () => {
+	it('refuses a bill whose first due date is ahead in plain words, and stops one that has come', () => {
 		const gym = addBillFromForm(db, owner, quick('Gym membership', '100', '2026-12-07'), TODAY).id;
 		expect(() => stopBill(db, owner, gym, TODAY)).toThrow(
-			"Gym membership hasn't charged yet. Delete it instead."
+			"Gym membership's first due date is still ahead, so there is nothing to stop yet. Delete it instead."
 		);
 		expect(getBill(db, owner, gym)!.endedAt).toBeNull();
 

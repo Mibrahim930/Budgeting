@@ -202,6 +202,12 @@ describe('planner forms', () => {
 			parseLineForm(form({ kind: 'bill', billId: 'b1', dueDate: '2030-01-09' })).amountMinor
 		).toBeUndefined();
 		expect(() => parseLineForm(form({ kind: 'spending' }))).toThrow('Enter an amount');
+		// A minus sign is refused, not dropped (it used to save "-5" as $5.00).
+		expect(() => parseLineForm(form({ kind: 'spending', label: 'x', amount: '-5' }))).toThrow(
+			'Enter an amount'
+		);
+		expect(() => parseLinePatch(form({ amount: '-5' }))).toThrow('Enter an amount');
+		expect(parseLinePatch(form({ amount: '0' }))).toEqual({ amountMinor: 0 });
 		expect(parseLinePatch(form({ amount: '12.5' }))).toEqual({ amountMinor: 1250 });
 		expect(parseLinePatch(form({ label: 'Food', categoryId: '' }))).toEqual({
 			label: 'Food',

@@ -5,7 +5,11 @@
 
 	let { data, form } = $props();
 
-	/** Its first charge is still ahead: there is nothing to stop yet (delete it instead). */
+	/**
+	 * Its first due date here is still ahead: there is nothing to stop yet (delete it instead). It may
+	 * have been paid for years before (the form asks for the next charge), so the page never says it
+	 * "hasn't charged yet".
+	 */
 	const notStarted = $derived(data.today < data.bill.startDate);
 
 	// After a save or a stop, bring what it said into view: the message sits above the form, and on a
@@ -45,7 +49,8 @@
 		: ''}
 </p>
 
-{#if data.ended}
+<!-- Right after a stop, its green notice says it all; this one waits until the page is opened again. -->
+{#if data.ended && !(form && 'ended' in form)}
 	<p class="mb-4 rounded-control bg-tonal px-3 py-2 text-sm text-ink" role="status">
 		This bill has ended{#if data.bill.endedAt}: its last due date was {dateLabel(
 				data.bill.endedAt
@@ -82,7 +87,10 @@
 
 {#if !data.ended && notStarted}
 	<p class="mt-4 text-sm text-muted">
-		{data.bill.name} hasn't charged yet, so there is nothing to stop. Delete it if you don't need it.
+		{data.bill.name}'s first due date here is {dayLabelFor(
+			data.nextDue ?? data.bill.startDate,
+			data.today
+		)}, so there is nothing to stop yet. Delete it if you don't need it.
 	</p>
 {/if}
 <div class="mt-4 flex flex-wrap gap-2">

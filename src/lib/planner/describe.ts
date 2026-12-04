@@ -169,7 +169,9 @@ export interface BillAddedText {
 /**
  * The status line after a bill is added (spec 4.5 and amendment A12): where its due dates landed.
  * `draft` is the window of the not-yet-planned paycheck on screen, if any: a due date inside it
- * (past days included, for a late paycheck) is said first when it is the earliest.
+ * (past days included, for a late paycheck) is said first when it is the earliest. `planOnScreen`
+ * is the saved plan on screen, if any: when that is the checked-off plan the bill belongs to, the
+ * person is pointed at its own "Add it" rather than told to go there.
  *
  * Each thing worth saying has a date: a plan it joined, a checked-off plan it would belong to, the
  * draft on screen, or "before your next paycheck arrives". The earliest leads, the others follow as
@@ -178,7 +180,8 @@ export interface BillAddedText {
 export function describeBillAdded(
 	r: BillAddedText,
 	today: string,
-	draft: { date: string; nextDate: string } | null = null
+	draft: { date: string; nextDate: string } | null = null,
+	planOnScreen: string | null = null
 ): string {
 	const day = (d: string) => dayLabelFor(d, today);
 	const dueDay = (d: string) => (d === today ? 'today' : day(d));
@@ -199,7 +202,10 @@ export function describeBillAdded(
 		});
 	}
 	if (r.checkedOff && r.nextDue) {
-		const where = `inside your ${day(r.checkedOff.date)} plan, which is already checked off. Add it there if you still need to pay it.`;
+		const onIt = r.checkedOff.paycheckId === planOnScreen;
+		const where = `inside your ${day(r.checkedOff.date)} plan, which is already checked off. ${
+			onIt ? "Tap 'Add it' above" : 'Add it there'
+		} if you still need to pay it.`;
 		facts.push({
 			date: r.nextDue,
 			lead: `Due ${day(r.nextDue)}, ${where}`,

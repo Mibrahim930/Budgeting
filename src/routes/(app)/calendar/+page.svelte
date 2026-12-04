@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { tick } from 'svelte';
 	import Money from '$lib/components/Money.svelte';
 	import QuickBillForm from '$lib/components/QuickBillForm.svelte';
+	import { revealAboveTabBar } from '$lib/components/save-in-place';
 	import StatusPill from '$lib/components/StatusPill.svelte';
 	import { addDays, addMonths, dateParts, daysInMonth, monthLabel, weekdayOf } from '$lib/month';
 	import { formatMoney } from '$lib/money';
@@ -10,6 +12,19 @@
 
 	let { data, form } = $props();
 	let showForm = $state(false);
+	let formBox = $state<HTMLElement>();
+
+	/** Open or close the bill form; on a phone, open it with "Add bill" clear of the tab bar. */
+	async function toggleForm() {
+		showForm = !(showForm || !!form?.error);
+		if (!showForm) return;
+		await tick();
+		// After the form's own focus on "Name", which may have scrolled the page already.
+		requestAnimationFrame(() => {
+			const submit = formBox?.querySelector('button:not([type="button"])');
+			if (formBox && submit) revealAboveTabBar(formBox, submit);
+		});
+	}
 
 	const cal = $derived(data.calendar);
 	const month = $derived(cal.month);
@@ -263,12 +278,12 @@
 		<button
 			class="btn-secondary mt-3 w-full"
 			aria-expanded={showForm || !!form?.error}
-			onclick={() => (showForm = !showForm)}
+			onclick={toggleForm}
 		>
 			Add a bill on this day
 		</button>
 		{#if showForm || form?.error}
-			<div class="mt-3">
+			<div class="mt-3" bind:this={formBox}>
 				{#key data.day}
 					<QuickBillForm
 						accounts={data.accounts}

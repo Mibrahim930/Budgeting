@@ -42,3 +42,23 @@ export function revealAboveTabBar(top: Element, bottom: Element, gap = 8): void 
 	const by = Math.min(need, room);
 	if (by > 0) window.scrollBy({ top: by, behavior: 'instant' });
 }
+
+/**
+ * Bring `el` fully into view below whatever is pinned at the top (the summary bar on the sheet,
+ * the header on desktop) and above the phone tab bar. Does nothing when it is already in view.
+ */
+export function revealBelowPinned(el: Element, gap = 8): void {
+	const tabs = document.querySelector('nav[aria-label="Main"]')?.getBoundingClientRect();
+	const floor = tabs && tabs.height > 0 ? tabs.top : window.innerHeight;
+	const pinned = document.querySelector<HTMLElement>('[data-testid="summary-bar"]');
+	const header = document.querySelector('[data-app-header]')?.getBoundingClientRect();
+	const ceiling = Math.max(
+		pinned
+			? (parseFloat(getComputedStyle(pinned).top) || 0) + pinned.getBoundingClientRect().height
+			: 0,
+		header && header.height > 0 ? header.bottom : 0
+	);
+	const r = el.getBoundingClientRect();
+	if (r.top >= ceiling + gap && r.bottom <= floor - gap) return;
+	window.scrollBy({ top: r.top - ceiling - gap, behavior: 'instant' });
+}

@@ -39,6 +39,15 @@ export function parseMoney(input: string | number | null | undefined): number | 
 	return negative && cents !== 0 ? -cents : cents;
 }
 
+/**
+ * An amount typed into a plan (an item or the add row): zero or more. A minus sign makes it
+ * unreadable rather than being dropped, so "-5" is refused instead of saved as $5.00.
+ */
+export function parseItemAmount(input: string | null | undefined): number | null {
+	if (/[-(]/.test(input ?? '')) return null;
+	return parseMoney(input);
+}
+
 const formatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
 /** Format cents as "$1,234.56" / "-$5.00". */

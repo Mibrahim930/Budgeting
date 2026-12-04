@@ -2,7 +2,9 @@
 	import { enhance } from '$app/forms';
 	import type { BillAddedText } from '$lib/planner/describe';
 	import type { SubmitFunction } from '@sveltejs/kit';
+	import { tick } from 'svelte';
 	import CategorySelect from './CategorySelect.svelte';
+	import { revealBelowPinned } from './save-in-place';
 	import type { CategoryGroupOption } from './types';
 
 	let {
@@ -65,6 +67,7 @@
 	let busy = $state(false);
 	let nameInput = $state<HTMLInputElement>();
 	let amountInput = $state<HTMLInputElement>();
+	let errorEl = $state<HTMLElement>();
 	const shownError = $derived(localError ?? error);
 
 	// Also after each save, when the fresh form's "Name" takes the cursor for the next bill.
@@ -77,17 +80,27 @@
 		amountInput?.focus();
 	}
 
+	/**
+	 * A refusal is said at the top of the form, which on a phone can be above the screen (under the
+	 * pinned bar once "More options" is open): bring it into view.
+	 */
+	async function refuse(message: string) {
+		localError = message;
+		await tick();
+		if (errorEl) revealBelowPinned(errorEl);
+	}
+
 	const submit: SubmitFunction = () => {
 		busy = true;
 		localError = null;
 		return async ({ result, update }) => {
 			busy = false;
 			if (result.type === 'failure') {
-				localError = String(result.data?.error ?? 'Could not add the bill');
+				await refuse(String(result.data?.error ?? 'Could not add the bill'));
 				return;
 			}
 			if (result.type === 'error') {
-				localError = 'Could not add the bill. Check your connection and try again.';
+				await refuse('Could not add the bill. Check your connection and try again.');
 				return;
 			}
 			await update({ reset: false });
@@ -107,7 +120,7 @@
 {#key round}
 	<form method="POST" {action} class="@container" use:enhance={submit}>
 		<div class="grid gap-3 {nested ? '' : 'card'}">
-			{#if shownError}<p class="error" role="alert">{shownError}</p>{/if}
+			{#if shownError}<p class="error" role="alert" bind:this={errorEl}>{shownError}</p>{/if}
 
 			<div>
 				<label class="label" for={id('name')}>Name</label>
@@ -216,7 +229,7 @@
 						<div>
 							<label class="label" for={id('end')}>Stops after</label>
 							<input class="input" id={id('end')} name="endedAt" type="date" />
-							<p class="mt-1 text-xs text-muted">Optional: its last charge.</p>
+							<p class="mt-1 text-xs text-muted">Optional: its last due date.</p>
 						</div>
 					{/if}
 				</div>

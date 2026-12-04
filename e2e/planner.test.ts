@@ -88,7 +88,9 @@ test('bills are added, listed with their next due date, and edited', async ({ pa
 	// Netflix's first charge is still ahead: there is nothing to stop yet, so only Delete is offered.
 	await billRow(page, 'Netflix').getByRole('link').click();
 	await expect(
-		page.getByText("Netflix hasn't charged yet, so there is nothing to stop.")
+		page.getByText(
+			"Netflix's first due date here is Wed, Jan 9, 2030, so there is nothing to stop yet. Delete it if you don't need it."
+		)
 	).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Stop this bill' })).toHaveCount(0);
 	// Cancelling a delete keeps the bill.
@@ -135,8 +137,12 @@ test('bills are added, listed with their next due date, and edited', async ({ pa
 	await page.getByRole('button', { name: 'Stop this bill' }).click();
 	expect(await asked).toBe(stopAsks);
 	await expect(page.getByText('Bill stopped. Nothing is due after today.')).toBeVisible();
-	await expect(page.getByText('This bill has ended')).toBeVisible();
+	// One notice, not two: the "has ended" line waits until the page is opened again.
+	await expect(page.getByText('This bill has ended')).toHaveCount(0);
 	await expect(page.getByRole('button', { name: 'Stop this bill' })).toHaveCount(0);
+	await page.reload();
+	await expect(page.getByText('This bill has ended')).toBeVisible();
+	await expect(page.getByText('Bill stopped. Nothing is due after today.')).toHaveCount(0);
 	// Deleted again, so nothing later sees it.
 	asked = answerDialog(page, true);
 	await page.getByRole('button', { name: 'Delete bill' }).click();
@@ -361,6 +367,12 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 	await emergency.press('Tab');
 	await expect(emergencyRow.getByRole('alert')).toHaveText('Enter an amount');
 	await expect(emergency).toHaveValue('100.00');
+	// So is a negative amount: the minus sign is not dropped to save $5.00.
+	await emergency.fill('-5');
+	await expect(left(page)).toHaveText('$1,734.51');
+	await emergency.press('Tab');
+	await expect(emergencyRow.getByRole('alert')).toHaveText('Enter an amount');
+	await expect(emergency).toHaveValue('100.00');
 
 	// Planning more than the paycheck: the figure turns to "over", and nothing asks to allocate.
 	await picker(page).getByLabel('How much?').fill('2000');
@@ -376,7 +388,15 @@ test('a paycheck is planned, allocated and ticked off', async ({ page }) => {
 
 	// A one-off item with a day, then given no date, then removed.
 	await picker(page).getByLabel("What's it for?").fill('Gift');
+	// "Add" waits for an amount above zero; a negative one is not counted.
+	const addButton = picker(page).getByRole('button', { name: 'Add', exact: true });
+	await picker(page).getByLabel('How much?').fill('0');
+	await expect(addButton).toBeDisabled();
+	await picker(page).getByLabel('How much?').fill('-5');
+	await expect(addButton).toBeDisabled();
+	await expect(left(page)).toHaveText('$1,734.51');
 	await picker(page).getByLabel('How much?').fill('50');
+	await expect(addButton).toBeEnabled();
 	// "Later…" offers the rest of the paycheck, and its limits hold whatever is typed there.
 	await picker(page).getByRole('button', { name: 'Later…' }).click();
 	const laterDay = picker(page).getByLabel('Day', { exact: true });

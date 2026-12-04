@@ -2,7 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { centsToInput, formatMoney, parseMoney } from '$lib/money';
+	import { centsToInput, formatMoney, parseItemAmount, parseMoney } from '$lib/money';
 	import { addDays, isDate } from '$lib/month';
 	import {
 		dayLabelFor,
@@ -109,9 +109,8 @@
 	 * only (the add row is not there in Check off mode).
 	 */
 	let addText = $state('');
-	/** An unparseable field counts as its last saved value. */
-	const typed = (text: string | undefined, saved: number) =>
-		Math.abs(parseMoney(text ?? '') ?? saved);
+	/** An unparseable field (a minus sign included) counts as its last saved value. */
+	const typed = (text: string | undefined, saved: number) => parseItemAmount(text ?? '') ?? saved;
 
 	/** Bills, everything else planned, and what is left, all from what is typed (spec 5.6). */
 	const split = $derived(

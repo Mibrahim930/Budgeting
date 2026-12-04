@@ -1,4 +1,4 @@
-import { parseMoney } from '$lib/money';
+import { parseItemAmount, parseMoney } from '$lib/money';
 import { dateParts, isDate } from '$lib/month';
 import type { BillFrequency, LineKind, PayFrequency } from './db/schema';
 import type { OnboardingInput } from './onboarding';
@@ -66,6 +66,13 @@ const amount = (raw: string, message = 'Enter an amount') => {
 	const a = parseMoney(raw);
 	if (a === null) throw new ValidationError(message);
 	return Math.abs(a);
+};
+
+/** An amount for a plan item: zero or more, and a minus sign is refused rather than dropped. */
+const itemAmount = (raw: string) => {
+	const a = parseItemAmount(raw);
+	if (a === null) throw new ValidationError('Enter an amount');
+	return a;
 };
 
 /** Parse the bill form (see BillForm.svelte). */
@@ -180,7 +187,7 @@ export function parseLineForm(f: FormData): LineInput {
 	const raw = str(f, 'amount');
 	return {
 		kind,
-		amountMinor: kind === 'bill' && !raw ? undefined : amount(raw),
+		amountMinor: kind === 'bill' && !raw ? undefined : itemAmount(raw),
 		label: str(f, 'label') || null,
 		fromAccountId: str(f, 'fromAccountId') || null,
 		toAccountId: str(f, 'toAccountId') || null,
@@ -193,7 +200,7 @@ export function parseLineForm(f: FormData): LineInput {
 /** Parse an edit to a planned line: only the fields present in the form change. */
 export function parseLinePatch(f: FormData): LinePatch {
 	const patch: LinePatch = {};
-	if (f.has('amount')) patch.amountMinor = amount(str(f, 'amount'));
+	if (f.has('amount')) patch.amountMinor = itemAmount(str(f, 'amount'));
 	if (f.has('label')) patch.label = str(f, 'label') || null;
 	for (const k of ['fromAccountId', 'toAccountId', 'categoryId', 'dueDate'] as const) {
 		if (f.has(k)) patch[k] = str(f, k) || null;

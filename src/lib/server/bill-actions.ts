@@ -94,14 +94,17 @@ export function addBillFromForm(db: Db, userId: string, form: FormData, today: s
 }
 
 /**
- * "Stop this bill": today becomes its last due date. A bill that has not charged yet has nothing to
- * stop, so the person is told to delete it instead.
+ * "Stop this bill": today becomes its last due date. A bill whose first due date is still ahead has
+ * nothing to stop, so the person is told to delete it instead. (It may have been paid for years: the
+ * form asked for its next charge, so it is never said to have "not charged yet".)
  */
 export function stopBill(db: Db, userId: string, id: string, today: string): void {
 	const bill = getBill(db, userId, id);
 	if (!bill) throw new ValidationError('Bill not found');
 	if (today < bill.startDate) {
-		throw new ValidationError(`${bill.name} hasn't charged yet. Delete it instead.`);
+		throw new ValidationError(
+			`${bill.name}'s first due date is still ahead, so there is nothing to stop yet. Delete it instead.`
+		);
 	}
 	endBill(db, userId, id, today, { today });
 }

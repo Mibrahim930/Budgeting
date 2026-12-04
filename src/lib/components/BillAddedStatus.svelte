@@ -21,7 +21,7 @@
 </script>
 
 <p class="text-sm font-semibold {className}" role="status">
-	{describeBillAdded(added, today, draft)}
+	{describeBillAdded(added, today, draft, planOnScreen)}
 	{#if link}
 		<a class="font-extrabold underline" href={link.href}>{link.label}</a>
 	{/if}

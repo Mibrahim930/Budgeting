@@ -2,7 +2,7 @@
 	import { enhance } from '$app/forms';
 	import type { SubmitFunction } from '@sveltejs/kit';
 	import { tick } from 'svelte';
-	import { formatMoney, parseMoney } from '$lib/money';
+	import { formatMoney, parseItemAmount } from '$lib/money';
 	import type { BillOccurrence } from '$lib/server/repo/bills';
 	import DayChips from './DayChips.svelte';
 	import { notSaved, refresh, revealAboveTabBar } from './save-in-place';
@@ -76,10 +76,15 @@
 	/** Bill chips on their way (`billId|dueDate`): a second tap is ignored, not refused. */
 	let addingBills = $state<string[]>([]);
 
-	const amount = $derived(parseMoney(amountText));
+	/** "How much?": a minus sign makes it unreadable (A19). */
+	const amount = $derived(parseItemAmount(amountText));
 	const freeText = $derived(chip === null);
+	// "Add" waits for an amount above zero, so a $0.00 item can't be added by accident.
 	const ready = $derived(
-		amount !== null && (chip === null ? !!name.trim() : chip.kind !== 'other' || !!otherId) && !busy
+		amount !== null &&
+			amount > 0 &&
+			(chip === null ? !!name.trim() : chip.kind !== 'other' || !!otherId) &&
+			!busy
 	);
 	const chipOn = (c: Chip) =>
 		!!chip &&

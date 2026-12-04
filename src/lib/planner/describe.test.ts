@@ -340,6 +340,13 @@ describe('describeBillAdded', () => {
 		).toBe(
 			'Gym membership added. Due Mon, Dec 7, inside your Fri, Dec 4 plan, which is already checked off. Add it there if you still need to pay it.'
 		);
+		// On that plan's own page, its "Add it" is right there (A19).
+		const done = { ...gym, checkedOff: { paycheckId: 'p1', date: '2026-12-04' } };
+		expect(describeBillAdded(done, today, null, 'p1')).toBe(
+			"Gym membership added. Due Mon, Dec 7, inside your Fri, Dec 4 plan, which is already checked off. Tap 'Add it' above if you still need to pay it."
+		);
+		// Another plan on screen: still "Add it there".
+		expect(describeBillAdded(done, today, null, 'p2')).toContain('Add it there');
 	});
 
 	// The three cases the first wording got wrong, and a checked-off plan hidden behind another plan.
